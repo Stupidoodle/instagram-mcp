@@ -599,7 +599,7 @@ dev = [
 
 [[package]]
 name = "instagrapi"
-version = "3.2.22"
+version = "3.2.23"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "curl-cffi" },
@@ -609,9 +609,9 @@ dependencies = [
     { name = "pysocks" },
     { name = "requests" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/4c/59/1f4c5b6f062efcbc3db1c1c1120414ae601fc667307f0ff6404f258c6946/instagrapi-3.2.22.tar.gz", hash = "sha256:a77f215edc7c51fd26012130e2c7c13e5ba256586ee9c589f62e9ecaf9b98bbb", size = 264020, upload-time = "2026-11-26T08:56:52.878Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/89/90/de2bb0a2b544198789baa298e66d6f6e92dd92c540f47b59178abe6607f9/instagrapi-3.2.23.tar.gz", hash = "sha256:e66efa2108b9ebf1ea012fb5e90f9de8e2a90a783b5056a653542f5dde9eb961", size = 264036, upload-time = "2026-11-29T09:11:11.841Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/b8/c8/3d2a4040055d435d288f73d42840ae68945cf2817e32d673439533933a83/instagrapi-3.2.22-py3-none-any.whl", hash = "sha256:5fc3f70efd3780be4ab1e5b46e7f049ff27febd547de2ed1a556aa8ae52514c5", size = 285563, upload-time = "2026-11-26T08:56:51.328Z" },
+    { url = "https://files.pythonhosted.org/packages/d4/fa/0e920b7f601d3b7f218b4de70382f75ff979e9a3a090ed4c2a71be3227a8/instagrapi-3.2.23-py3-none-any.whl", hash = "sha256:8800ad981133711daba86695714eabd8214e60d45db1916a4930adee79950925", size = 285563, upload-time = "2026-11-29T09:11:10.047Z" },
 ]
 
 [[package]]
