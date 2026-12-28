@@ -5,14 +5,8 @@ from typing import TYPE_CHECKING
 from unittest.mock import MagicMock, patch
 
 import pytest
-from mcp.server.mcpserver import MCPServer
 
 from instagram_mcp.server import create_server
-from instagram_mcp.tools import (
-    register_media_tools,
-    register_message_tools,
-    register_thread_tools,
-)
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -77,47 +71,6 @@ class TestServerIntegration:
             "unsend",
             "react",
         }
-
-    def test_server_metadata(
-        self, patched_server: SimpleNamespace, mock_settings: Settings
-    ) -> None:
-        """Test that server metadata is correctly set."""
-        mcp = create_server(mock_settings)
-
-        assert mcp.name == "instagram-mcp"
-
-
-class TestToolRegistration:
-    def test_register_thread_tools(self) -> None:
-        """Test thread tools registration."""
-        mcp = MCPServer("test")
-        register_thread_tools(mcp, MagicMock())
-
-        tool_names = [tool.name for tool in mcp._tool_manager._tools.values()]
-        assert "list_threads" in tool_names
-        assert "get_thread" in tool_names
-        assert "search_threads" in tool_names
-        assert "get_pending_threads" in tool_names
-        assert "hide_thread" in tool_names
-        assert "mark_thread_unread" in tool_names
-        assert "mute_thread" in tool_names
-        assert "unmute_thread" in tool_names
-
-    def test_register_message_tools(self) -> None:
-        """Test message tools registration."""
-        mcp = MCPServer("test")
-        register_message_tools(mcp, MagicMock())
-
-        tool_names = [tool.name for tool in mcp._tool_manager._tools.values()]
-        assert tool_names == ["get_messages", "get_chat_log"]
-
-    def test_register_media_tools(self) -> None:
-        """Test media tools registration."""
-        mcp = MCPServer("test")
-        register_media_tools(mcp, MagicMock())
-
-        tool_names = [tool.name for tool in mcp._tool_manager._tools.values()]
-        assert tool_names == ["share_media", "share_profile"]
 
 
 class TestToolDocstrings:

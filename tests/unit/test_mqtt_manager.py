@@ -264,7 +264,7 @@ class TestMQTTManagerStaleDetection:
         mock_conn.is_connected = True
         mgr._conn = mock_conn
         mgr._stop_event.clear()
-        mgr._reader_thread = threading.Thread(target=lambda: time.sleep(10), daemon=True)
+        mgr._reader_thread = threading.Thread(target=mgr._stop_event.wait, daemon=True)
         mgr._reader_thread.start()
         return mgr
 
@@ -357,24 +357,22 @@ class TestMQTTManagerStaleDetection:
         mgr = MQTTManager()
         mock_conn = MagicMock()
         mock_conn.is_connected = True
-        mock_conn.read_packet.return_value = None
         mgr._conn = mock_conn
 
-        def patched_reader_loop():
+        def stale_read() -> None:
             mgr._last_packet_time = time.monotonic() - _STALE_TIMEOUT - 10
-            while not mgr._stop_event.is_set():
-                result = mgr._conn.read_packet()
-                if result is None:
-                    now = time.monotonic()
-                    if not mgr._conn.is_connected:
-                        break
-                    if now - mgr._last_packet_time > _STALE_TIMEOUT:
-                        mgr._conn.disconnect()
-                        break
-                    continue
-                break
 
-        patched_reader_loop()
+        mock_conn.read_packet.side_effect = stale_read
+
+        import instagram_mcp.mqtt.manager as manager_mod
+
+        original_interval = manager_mod._KEEPALIVE_INTERVAL
+        manager_mod._KEEPALIVE_INTERVAL = 9999
+        try:
+            mgr._reader_loop()
+        finally:
+            manager_mod._KEEPALIVE_INTERVAL = original_interval
+
         mock_conn.disconnect.assert_called_once()
 
     def test_reader_loop_breaks_on_pingreq_timeout(self) -> None:

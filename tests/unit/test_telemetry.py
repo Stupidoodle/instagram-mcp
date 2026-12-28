@@ -181,7 +181,9 @@ def collector() -> Iterator[tuple[str, type[_Collector]]]:
     handler = type("Collector", (_Collector,), {"posts": [], "hang": 0.0})
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     server.daemon_threads = True
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+    ).start()
     try:
         yield f"http://127.0.0.1:{server.server_address[1]}", handler
     finally:
@@ -239,6 +241,6 @@ class TestProcess:
     ) -> None:
         url, handler = collector
         handler.hang = 30.0
-        out = _run({"OTEL_EXPORTER_OTLP_ENDPOINT": url}, timeout=1.0)
+        out = _run({"OTEL_EXPORTER_OTLP_ENDPOINT": url}, timeout=0.2)
         assert out["on"] is True
-        assert out["shutdown"] < 3.0
+        assert out["shutdown"] < 1.5
