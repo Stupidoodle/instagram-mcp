@@ -17,6 +17,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Public repo (standard runners are free); ubuntu-latest preinstalls ffmpeg
+  # required by tests/unit/test_video.py when uv.lock changes.
   upgrade:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -42,6 +44,7 @@ jobs:
           fi
 
       - name: Test against the locked versions
+        if: steps.lock.outputs.changed == 'true'
         run: |
           uv sync --locked
           uv run pytest -q tests/unit tests/integration
@@ -49,6 +52,7 @@ jobs:
       # A new ruff or mypy release can find things the old one didn't; such an upgrade
       # waits until the code is fixed instead of landing on main red.
       - name: Lint and type-check against the locked versions
+        if: steps.lock.outputs.changed == 'true'
         run: |
           uv run ruff check .
           uv run ruff format --check .
@@ -63,13 +67,16 @@ jobs:
           git commit -q uv.lock -F msg.txt
           git push
 
-  # Its test job runs again on the commit before the push; the upgraded tree was
-  # checked above, and the release job takes the newest main.
+  # The upgraded tree was already tested, linted, and type-checked above, so skip
+  # the redundant pre-push test run and let release.yml release and deploy HEAD.
   release:
     needs: upgrade
     if: needs.upgrade.outputs.pushed == 'true'
     uses: ./.github/workflows/release.yml
+    with:
+      skip_tests: true
     permissions:
       contents: write
       id-token: write
+      actions: read
     secrets: inherit

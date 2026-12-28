@@ -10,8 +10,15 @@ on:
     branches: [main]
   workflow_dispatch:
   # upgrade-deps calls this after its own push: a push made with GITHUB_TOKEN starts no
-  # workflow.
+  # workflow. Pass skip_tests: true when the caller already ran the full test suite on
+  # the exact commit it pushed.
   workflow_call:
+    inputs:
+      skip_tests:
+        description: Skip the test job when the caller already tested HEAD
+        required: false
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -28,14 +35,16 @@ concurrency:
 
 jobs:
   test:
+    if: ${{ !inputs.skip_tests }}
     uses: ./.github/workflows/test.yml
     permissions:
       contents: read
+      actions: read
 
   release:
     needs: test
     # A dispatch from another branch runs the tests and stops there.
-    if: github.ref == 'refs/heads/main'
+    if: ${{ !failure() && !cancelled() && (needs.test.result == 'success' || needs.test.result == 'skipped') && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-slim
     timeout-minutes: 10
     permissions:

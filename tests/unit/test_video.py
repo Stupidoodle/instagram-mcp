@@ -17,15 +17,20 @@ if TYPE_CHECKING:
 needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
 
 
-def _video(folder: Path, name: str, *, sound: bool, seconds: float = 2.0) -> Path:
+def _video(folder: Path, name: str, *, sound: bool, seconds: float = 1.0) -> Path:
     path = folder / name
     argv = ["ffmpeg", "-y", "-loglevel", "error"]
-    argv += ["-f", "lavfi", "-i", f"testsrc=duration={seconds}:size=240x426:rate=15"]
+    argv += ["-f", "lavfi", "-i", f"testsrc=duration={seconds}:size=180x320:rate=6"]
     if sound:
         argv += ["-f", "lavfi", "-i", f"sine=duration={seconds}", "-shortest", "-c:a", "aac"]
-    argv += ["-c:v", "libx264", "-pix_fmt", "yuv420p", str(path)]
+    argv += ["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(path)]
     subprocess.run(argv, check=True)  # noqa: S603 - test fixture
     return path
+
+
+@pytest.fixture(scope="module")
+def mute_video(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return _video(tmp_path_factory.mktemp("video"), "mute.mp4", sound=False)
 
 
 def _size(image: Path) -> str:
@@ -35,19 +40,18 @@ def _size(image: Path) -> str:
 
 
 @needs_ffmpeg
-def test_frame_strip_tiles_six_frames(tmp_path: Path) -> None:
-    video = _video(tmp_path, "reel.mp4", sound=False)
-    assert duration(video) == pytest.approx(2.0, abs=0.1)
-    strip = frame_strip(video)
-    assert strip == tmp_path / "reel-frames.jpg"
+def test_frame_strip_tiles_six_frames(mute_video: Path) -> None:
+    assert duration(mute_video) == pytest.approx(1.0, abs=0.1)
+    strip = frame_strip(mute_video)
+    assert strip == mute_video.with_name("mute-frames.jpg")
     assert _size(strip).strip() == "1080,1280"  # 3x2 tiles, each 360 wide
 
 
 @needs_ffmpeg
-def test_audio_is_found_and_extracted(tmp_path: Path) -> None:
+def test_audio_is_found_and_extracted(tmp_path: Path, mute_video: Path) -> None:
     loud = _video(tmp_path, "loud.mp4", sound=True)
     assert has_audio(loud)
-    assert not has_audio(_video(tmp_path, "mute.mp4", sound=False))
+    assert not has_audio(mute_video)
     audio = to_m4a(loud, tmp_path)
     assert audio == tmp_path / "loud.m4a"
     assert audio.stat().st_size > 0
