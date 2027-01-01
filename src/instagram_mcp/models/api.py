@@ -23,6 +23,8 @@ LocalTime = Annotated[datetime, PlainSerializer(local_iso, return_type=str)]
 
 
 Id = Annotated[str, Field(pattern=r"^[0-9]{1,40}$")]
+# It goes into a path, so one of nothing but dots will not do.
+Handle = Annotated[str, Field(pattern=r"^\.*[a-z0-9_][a-z0-9._]*$", max_length=30)]
 
 
 def _bare_handle(value: object) -> object:
@@ -38,7 +40,7 @@ class _Request(BaseModel):
 class ResolveRequest(_Request):
     """One handle to look up."""
 
-    username: Annotated[str, BeforeValidator(_bare_handle), Field(pattern=r"^[a-z0-9._]{1,30}$")]
+    username: Annotated[Handle, BeforeValidator(_bare_handle)]
 
 
 class ResolveAnswer(BaseModel):

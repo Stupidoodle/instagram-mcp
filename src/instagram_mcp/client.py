@@ -45,6 +45,8 @@ from instagram_mcp.shares import Share, share_from_message
 from instagram_mcp.video import to_m4a
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from instagrapi.types import DirectMessage as IGDirectMessage
     from instagrapi.types import DirectThread as IGDirectThread
     from instagrapi.types import User as IGUser
@@ -53,6 +55,7 @@ logger = logging.getLogger("instagram_mcp")
 
 # As words of their own: the long ids in an error's text can contain the same digits.
 _RATE_LIMITED = re.compile(r"\b(467|429)\b")
+MAX_DOWNLOAD_BYTES = 512 * 1024**2
 
 instagrapi_patches.apply()
 
@@ -1133,13 +1136,9 @@ class InstagramClient:
         if not url:
             raise NoMediaError(message_id, item.item_type)
         stem = media_stem(thread_id, message_id)
-        try:
-            if _disappears(item) and self.PERMANENT_MEDIA:
-                return save_url(url, folder, stem)
-            return _save_privately(url, temporary_folder, stem)
-        except httpx2.HTTPError as exc:
-            msg = f"the file could not be fetched: {type(exc).__name__}"
-            raise DownloadError(msg) from exc
+        if _disappears(item) and self.PERMANENT_MEDIA:
+            return save_url(url, folder, stem)
+        return _save_privately(url, temporary_folder, stem)
 
     def send_voice(self, path: Path, thread_id: str) -> DirectMessage | None:
         """Send an audio file as a voice message.
@@ -1328,14 +1327,36 @@ def share_downloads(folder: Path, thread_id: str, message_id: str) -> list[Path]
 
 
 def save_url(url: str, folder: Path, stem: str) -> Path:
-    """Download a URL to ``folder/stem`` plus the suffix its content type implies."""
-    response = httpx2.get(url, timeout=60, follow_redirects=True)
-    response.raise_for_status()
-    folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f"{stem}{_suffix_for(response.headers.get('content-type', ''), url)}"
+    """Download a URL to ``folder/stem`` plus the suffix its content type implies.
+
+    Raises:
+        DownloadError: If it could not be fetched, or is larger than ``MAX_DOWNLOAD_BYTES``.
+    """
     part = folder / f".{uuid.uuid4().hex}.part"  # so nobody ever reads half a file
-    part.write_bytes(response.content)
-    return part.replace(path)
+    try:
+        with httpx2.stream("GET", url, timeout=60, follow_redirects=True) as response:
+            response.raise_for_status()
+            folder.mkdir(parents=True, exist_ok=True)
+            _write_capped(response.iter_bytes(), part)
+            suffix = _suffix_for(response.headers.get("content-type", ""), url)
+            return part.replace(folder / f"{stem}{suffix}")
+    except httpx2.HTTPError as exc:  # its own words hold the link
+        msg = f"the file could not be fetched: {type(exc).__name__}"
+        raise DownloadError(msg) from exc
+    finally:
+        part.unlink(missing_ok=True)
+
+
+def _write_capped(chunks: Iterable[bytes], path: Path) -> None:
+    """Write a download piece by piece: a long video never sits in memory as a whole."""
+    size = 0
+    with path.open("wb") as file:
+        for chunk in chunks:
+            size += len(chunk)
+            if size > MAX_DOWNLOAD_BYTES:
+                msg = f"the file is larger than {MAX_DOWNLOAD_BYTES // 1024**2} MiB"
+                raise DownloadError(msg)
+            file.write(chunk)
 
 
 def _save_privately(url: str, folder: Path, stem: str) -> Path:

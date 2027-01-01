@@ -7,7 +7,6 @@ import time
 from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
 
-import httpx2
 import pytest
 from instagrapi.exceptions import ClientThrottledError
 from PIL import Image
@@ -15,11 +14,14 @@ from PIL import Image
 from instagram_mcp import uploads
 from instagram_mcp.client import media_stem
 from instagram_mcp.ephemeral import sweep
+from tests.support.cdn import cdn
 from tests.support.instagram import ME, THREAD
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
+
+    import httpx2
 
     from tests.support.bridge_app import Bridge
 
@@ -41,13 +43,6 @@ def _photo(kind: str) -> bytes:
 
 def _jpeg() -> bytes:
     return _photo("JPEG")
-
-
-def _cdn(content: bytes = b"jpeg", status: int = 200) -> Any:
-    request = httpx2.Request("GET", "https://cdn.test/p.jpg")
-    headers = {"content-type": "image/jpeg"}
-    answer = httpx2.Response(status, content=content, headers=headers, request=request)
-    return patch("instagram_mcp.client.httpx2.get", return_value=answer)
 
 
 async def _get(app: Bridge, message_id: str = MESSAGE, **params: str) -> httpx2.Response:
@@ -118,14 +113,14 @@ class TestStoredFiles:
 class TestFetchedFiles:
     async def test_it_lies_in_the_temporary_folder_and_expires(self, app: Bridge) -> None:
         item = app.instagram.add(item_type="media", media=CDN)
-        with _cdn():
+        with cdn():
             answer = await _get(app, item["item_id"])
         assert (answer.status_code, answer.content) == (200, b"jpeg")
         (kept,) = app.temporary.iterdir()
         assert kept.stat().st_mode & 0o777 == 0o600
         assert app.temporary.stat().st_mode & 0o777 == 0o700
         assert not app.media.exists()
-        with _cdn() as again:
+        with cdn() as again:
             assert (await _get(app, item["item_id"])).content == b"jpeg"
         again.assert_not_called()
         assert sweep(app.temporary, max_age_s=900, now=time.time() + 901) == 1
@@ -139,7 +134,7 @@ class TestFetchedFiles:
         app.gateway.client.PERMANENT_MEDIA = keep
         visual = {"view_mode": view_mode, "media": CDN}
         item = app.instagram.add(item_type="raven_media", visual_media=visual)
-        with _cdn():
+        with cdn():
             assert (await _get(app, item["item_id"])).content == b"jpeg"
         name = f"{media_stem(THREAD, item['item_id'])}.jpg"
         assert (app.media / THREAD / name).exists() is keep
@@ -150,14 +145,14 @@ class TestFetchedFiles:
         for _ in range(130):
             app.instagram.add(text="...")
         cursor = app.instagram.threads[THREAD][5]["item_id"]
-        with _cdn():
+        with cdn():
             assert (await _get(app, item["item_id"])).status_code == 404
             assert (await _get(app, item["item_id"], cursor=cursor)).status_code == 200
 
     async def test_the_cover_of_a_share(self, app: Bridge) -> None:
         card = {"preview_url": "https://cdn.test/p.jpg", "target_url": "https://cdn.test/reel/A/"}
         item = app.instagram.add(item_type="xma_clip", xma_clip=[card])
-        with _cdn(b"cover"):
+        with cdn(b"cover"):
             assert (await _get(app, item["item_id"])).content == b"cover"
 
     async def test_what_has_no_file(self, app: Bridge) -> None:
@@ -175,7 +170,7 @@ class TestFetchedFiles:
 
     async def test_a_file_instagram_keeps(self, app: Bridge) -> None:
         item = app.instagram.add(item_type="media", media=CDN)
-        with _cdn(status=403):
+        with cdn(status=403):
             answer = await _get(app, item["item_id"])
         assert (answer.status_code, answer.json()["code"]) == (502, "download_failed")
         assert "cdn.test" not in answer.text

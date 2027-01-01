@@ -13,6 +13,7 @@ from instagrapi.exceptions import BadPassword, ChallengeRequired, TwoFactorRequi
 from instagram_mcp import history
 from instagram_mcp.client import (
     AuthenticationError,
+    DownloadError,
     InstagramClient,
     InstagramClientError,
     SessionError,
@@ -28,6 +29,7 @@ from instagram_mcp.client import (
 from instagram_mcp.models.schemas import MediaType
 from instagram_mcp.shares import Share
 from instagram_mcp.video import FFmpegError
+from tests.support.cdn import cdn
 
 
 class TestConvertUser:
@@ -893,21 +895,36 @@ class TestChannelClientMethods:
             instagram_client.open_share("1", "9", tmp_path)
 
     def test_save_url(self, tmp_path: Path) -> None:
-        response = MagicMock(content=b"jpeg", headers={"content-type": "image/jpeg"})
-        with patch("instagram_mcp.client.httpx2.get", return_value=response):
+        with cdn():
             path = save_url("https://cdn/c", tmp_path / "new", "cover")
         assert path == tmp_path / "new" / "cover.jpg"
         assert path.read_bytes() == b"jpeg"
+
+    @pytest.mark.parametrize(
+        ("answer", "error"),
+        [
+            (cdn(iter([b"x" * 6, b"x" * 6])), "larger than"),
+            (cdn(status=403), "could not be fetched: HTTPStatusError$"),  # and not its link
+        ],
+    )
+    def test_save_url_leaves_nothing_behind(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer: Any, error: str
+    ) -> None:
+        monkeypatch.setattr("instagram_mcp.client.MAX_DOWNLOAD_BYTES", 10)
+        with answer, pytest.raises(DownloadError, match=error):
+            save_url("https://cdn/c", tmp_path, "cover")
+        assert list(tmp_path.iterdir()) == []
 
     def test_download_message_media(
         self, instagram_client: InstagramClient, tmp_path: Path
     ) -> None:
         photo = _ig_message("9", "media", thumbnail_url="https://cdn/x/photo.jpg")
         self.chat.append(photo)
-        response = MagicMock(content=b"jpeg", headers={"content-type": "image/jpeg"})
-        with patch("instagram_mcp.client.httpx2.get", return_value=response) as get:
+        with cdn() as get:
             path = instagram_client.download_message_media("123456789", "9", tmp_path / "media")
-        get.assert_called_once_with("https://cdn/x/photo.jpg", timeout=60, follow_redirects=True)
+        get.assert_called_once_with(
+            "GET", "https://cdn/x/photo.jpg", timeout=60, follow_redirects=True
+        )
         assert path == tmp_path / "media" / "456789-9.jpg"
         assert path.read_bytes() == b"jpeg"
 
@@ -915,10 +932,11 @@ class TestChannelClientMethods:
         self, instagram_client: InstagramClient, tmp_path: Path
     ) -> None:
         self.chat.append(_raven("9", "permanent"))
-        response = MagicMock(content=b"jpeg", headers={"content-type": "image/jpeg"})
-        with patch("instagram_mcp.client.httpx2.get", return_value=response) as get:
+        with cdn() as get:
             path = instagram_client.download_message_media("123456789", "9", tmp_path / "media")
-        get.assert_called_once_with("https://cdn/r/pic.jpg", timeout=60, follow_redirects=True)
+        get.assert_called_once_with(
+            "GET", "https://cdn/r/pic.jpg", timeout=60, follow_redirects=True
+        )
         assert path == tmp_path / "media" / "456789-9.jpg"
 
     def test_view_once_goes_to_the_ephemeral_folder_owner_only(
@@ -926,8 +944,7 @@ class TestChannelClientMethods:
     ) -> None:
         instagram_client.PERMANENT_MEDIA = False
         self.chat.append(_raven("9", "once"))
-        response = MagicMock(content=b"jpeg", headers={"content-type": "image/jpeg"})
-        with patch("instagram_mcp.client.httpx2.get", return_value=response):
+        with cdn():
             path = instagram_client.download_message_media(
                 "123456789", "9", tmp_path / "media", ephemeral_folder=tmp_path / "eph"
             )
@@ -942,8 +959,7 @@ class TestChannelClientMethods:
             "9", "video", video_url="https://cdn/v/clip.mp4?x=1", thumbnail_url="https://t"
         )
         self.chat.append(item)
-        response = MagicMock(content=b"mp4", headers={})
-        with patch("instagram_mcp.client.httpx2.get", return_value=response):
+        with cdn(b"mp4", content_type=""):
             path = instagram_client.download_message_media("1", "9", tmp_path)
         assert path.suffix == ".mp4"
 

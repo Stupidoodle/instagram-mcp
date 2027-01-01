@@ -257,6 +257,7 @@ as the MP4 files Instagram stores, sometimes typed `video/mp4`; the message says
   `PERMANENT_MEDIA` in `client.py`; switched off, they only go into the temporary folder.
 - A rate limit is passed on at once as 429 `limited`. A long video takes as long as its
   download: leave `/media` more time than a read.
+- A file of more than 512 MiB is not fetched: 502 `download_failed`.
 - The ids are all a caller can say. A path is never taken, and a link that leads out of the
   media folders is not followed.
 

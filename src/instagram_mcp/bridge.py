@@ -24,6 +24,7 @@ import contextlib
 import dataclasses
 import json
 import logging
+import re
 import sys
 import time
 from functools import partial
@@ -578,7 +579,7 @@ async def _json(request: Request) -> dict[str, Any]:
 def _digits(name: str, value: Any) -> str:
     """A number from a request as text; ids go into paths, so nothing else will do."""
     text = str(value)
-    if not (text.isascii() and text.isdigit()):
+    if not re.fullmatch(r"[0-9]{1,40}", text):
         raise ApiError(400, "bad_request", f"{name} must be a number")
     return text
 
@@ -722,6 +723,15 @@ def _err(message: str, code: int = 400) -> JSONResponse:
     """A {success: false, error} response; a bad request says so in ``code`` too."""
     body = {"success": False, "error": message} | ({"code": "bad_request"} if code == 400 else {})
     return JSONResponse(body, status_code=code)
+
+
+def _failed(exc: Exception) -> JSONResponse:
+    """A 502 in our own words; what a library says can hold names, ids and links."""
+    kind, failure = type(exc).__name__, failure_of(exc)
+    logger.warning("A request failed", extra={"error_type": kind})
+    if isinstance(exc, InstagramClientError):
+        return _err(str(exc), 502)
+    return _err(f"it did not work: {kind}" if failure is NO_ANSWER else failure.message, 502)
 
 
 async def health(_request: Request) -> JSONResponse:
@@ -942,8 +952,8 @@ async def typing(request: Request) -> JSONResponse:
         return _err("no mqtt connection", 503)
     try:
         await run_in_threadpool(g.mqtt.indicate_activity, thread_id, active=active)
-    except Exception as e:
-        return _err(str(e), 502)
+    except Exception as exc:
+        return _failed(exc)
     return JSONResponse({"success": True})
 
 
@@ -990,8 +1000,8 @@ async def _share_route(
         return _err("thread_id and message_id required")
     try:
         result = await action(thread_id, message_id)
-    except Exception as e:
-        return _err(str(e), 502)
+    except Exception as exc:
+        return _failed(exc)
     return JSONResponse({"success": True, **result})
 
 
@@ -1010,8 +1020,8 @@ async def download(request: Request) -> JSONResponse:
             g.settings.instagram_media_dir,
             g.settings.instagram_ephemeral_dir,
         )
-    except Exception as e:
-        return _err(str(e), 502)
+    except Exception as exc:
+        return _failed(exc)
     return JSONResponse({"success": True, "path": str(path.resolve())})
 
 
