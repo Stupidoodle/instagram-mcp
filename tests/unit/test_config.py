@@ -2,6 +2,9 @@
 
 from unittest.mock import patch
 
+import pytest
+from pydantic import ValidationError
+
 from instagram_mcp.config import Settings
 
 
@@ -18,6 +21,11 @@ class TestSettings:
 
         assert settings.instagram_username == "test_user"
         assert settings.instagram_password.get_secret_value() == "test_pass"
+
+    @pytest.mark.parametrize("name", ["", " ", "a" * 41, "zoë", "two\nlines"])
+    def test_a_name_the_bridge_would_refuse(self, name: str) -> None:
+        with pytest.raises(ValidationError, match="instagram_sent_by"):
+            Settings(instagram_username="u", instagram_password="p", instagram_sent_by=name)
 
 
 class TestSubscriptions:

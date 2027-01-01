@@ -82,8 +82,9 @@ messages can't.
 
 ### `Idempotency-Key` and `X-Sent-By`
 
-These three and `/first_message` take two optional headers. An empty one counts as absent;
-anything that breaks the rules is 400 `bad_request` and nothing is sent.
+These three, `/first_message`, `/share_media` and `/share_profile` take two optional headers.
+An empty one counts as absent; anything that breaks the rules is 400 `bad_request` and
+nothing is sent.
 
 | Header | | |
 |---|---|---|
@@ -99,6 +100,9 @@ anything that breaks the rules is 400 `bad_request` and nothing is sent.
   among the newest 20 messages of the chat and answers with it when it is there. Only
   when it isn't is the message sent again, under the same token as before. If the chat
   can't be read, the retry fails and sends nothing.
+
+The MCP server in this repo sends `X-Sent-By: instagram-mcp` with everything it writes
+(`INSTAGRAM_SENT_BY` gives it another name), and no key.
 
 The event of such a send carries both values, see `message` below. They are kept in
 `INSTAGRAM_STATE_DB` for a day, with the ids and the time, never with the text.

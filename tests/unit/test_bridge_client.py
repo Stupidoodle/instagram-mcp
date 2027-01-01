@@ -92,7 +92,8 @@ class TestEventFromDict:
 
 def _client(handler: Callable[[httpx2.Request], httpx2.Response]) -> BridgeClient:
     """A BridgeClient whose transport is driven by a mock request handler."""
-    return BridgeClient("http://bridge.test", transport=httpx2.MockTransport(handler))
+    transport = httpx2.MockTransport(handler)
+    return BridgeClient("http://bridge.test", sent_by="my-agent", transport=transport)
 
 
 class TestBridgeClient:
@@ -138,6 +139,23 @@ class TestBridgeClient:
         assert req.method == "POST"
         assert req.url.path == "/send"
         assert json.loads(req.content) == {"thread_id": "t1", "text": "hello"}
+
+    def test_every_send_says_whose_it_is(self) -> None:
+        seen: dict[str, str | None] = {}
+
+        def handler(request: httpx2.Request) -> httpx2.Response:
+            seen[request.url.path] = request.headers.get("X-Sent-By")
+            assert "Idempotency-Key" not in request.headers
+            return httpx2.Response(200, json={"success": True})
+
+        bridge = _client(handler)
+        bridge.send("t1", "hello")
+        bridge.send_media("t1", "/a.jpg", "photo")
+        bridge.send_voice("t1", "/a.m4a")
+        bridge.share_media("1", "t1")
+        bridge.share_profile("2", "t1")
+        sends = ("/send", "/send_media", "/send_voice", "/share_media", "/share_profile")
+        assert seen == dict.fromkeys(sends, "my-agent")
 
     def test_open_share_waits_long_enough(self) -> None:
         seen: dict[str, httpx2.Request] = {}

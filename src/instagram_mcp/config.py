@@ -71,6 +71,11 @@ class Settings(BaseSettings):
         default="http://127.0.0.1:8082",
         description="Base URL the thin instagram-mcp client uses to reach the bridge",
     )
+    instagram_sent_by: str = Field(
+        default="instagram-mcp",
+        pattern=r"^[!-~]([ -~]{0,38}[!-~])?$",  # what the bridge takes as X-Sent-By
+        description="The name the thin client's sends carry, so others can tell them apart",
+    )
     instagram_media_dir: Path = Field(
         default=Path("media"),
         description="Where inbound and requested photos, videos and voice clips are saved",

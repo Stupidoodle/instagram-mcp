@@ -1125,11 +1125,7 @@ async def share_media(request: Request) -> JSONResponse:
     media_id, thread_id = body.get("media_id"), body.get("thread_id")
     if not media_id or not thread_id:
         return _err("media_id and thread_id required")
-    share_call = gw().client.share_media
-    ok = await _platform_send(
-        "share", None, share_call, media_id, None, [thread_id], reply_thread=thread_id
-    )
-    return JSONResponse({"success": bool(ok)})
+    return await _share_into(request, thread_id, gw().client.share_media, media_id)
 
 
 async def share_profile(request: Request) -> JSONResponse:
@@ -1138,11 +1134,20 @@ async def share_profile(request: Request) -> JSONResponse:
     user_id, thread_id = body.get("user_id"), body.get("thread_id")
     if not user_id or not thread_id:
         return _err("user_id and thread_id required")
-    share_call = gw().client.share_profile
-    ok = await _platform_send(
-        "share", None, share_call, user_id, None, [thread_id], reply_thread=thread_id
-    )
-    return JSONResponse({"success": bool(ok)})
+    return await _share_into(request, thread_id, gw().client.share_profile, user_id)
+
+
+async def _share_into(
+    request: Request, thread_id: str, share: Callable[..., DirectMessage | None], what: str
+) -> JSONResponse:
+    async def call() -> SentMessage | None:
+        into = [thread_id]
+        return _sent(
+            await _platform_send("share", None, share, what, None, into, reply_thread=thread_id)
+        )
+
+    sent = await _send_to_thread(request, thread_id, call)
+    return JSONResponse({"success": sent is not None})
 
 
 def build_app() -> Starlette:

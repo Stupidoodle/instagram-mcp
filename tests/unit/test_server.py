@@ -44,7 +44,9 @@ class TestCreateServer:
 
         assert mcp is not None
         assert mcp.name == "instagram-mcp"
-        patched_server.bridge_cls.assert_called_once_with(mock_settings.instagram_bridge_url)
+        patched_server.bridge_cls.assert_called_once_with(
+            mock_settings.instagram_bridge_url, sent_by="instagram-mcp"
+        )
         patched_server.bridge.self_user_id.assert_called_once()
 
     def test_starts_event_stream_thread(

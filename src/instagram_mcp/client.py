@@ -1232,7 +1232,7 @@ class InstagramClient:
         media_id: str,
         user_ids: list[str] | None = None,
         thread_ids: list[str] | None = None,
-    ) -> bool:
+    ) -> DirectMessage | None:
         """Share a media post to users or threads.
 
         Args:
@@ -1241,25 +1241,24 @@ class InstagramClient:
             thread_ids: List of thread IDs to send to.
 
         Returns:
-            bool: True if successful.
+            DirectMessage: The sent message, or None if failed.
         """
         user_ids_int = [int(uid) for uid in user_ids] if user_ids else []
         thread_ids_int = [int(tid) for tid in thread_ids] if thread_ids else None
 
-        return bool(
-            self.client.direct_media_share(
-                media_id=media_id,
-                user_ids=user_ids_int,
-                thread_ids=thread_ids_int,
-            )
+        result = self.client.direct_media_share(
+            media_id=media_id,
+            user_ids=user_ids_int,
+            thread_ids=thread_ids_int,
         )
+        return _convert_message(result, str(result.thread_id or "")) if result else None
 
     def share_profile(
         self,
         user_id: str,
         target_user_ids: list[str] | None = None,
         thread_ids: list[str] | None = None,
-    ) -> bool:
+    ) -> DirectMessage | None:
         """Share a user profile to users or threads.
 
         Args:
@@ -1268,18 +1267,17 @@ class InstagramClient:
             thread_ids: List of thread IDs to send to.
 
         Returns:
-            bool: True if successful.
+            DirectMessage: The sent message, or None if failed.
         """
         target_ids_int = [int(uid) for uid in target_user_ids] if target_user_ids else []
         thread_ids_int = [int(tid) for tid in thread_ids] if thread_ids else None
 
-        return bool(
-            self.client.direct_profile_share(
-                user_id=int(user_id),
-                user_ids=target_ids_int,
-                thread_ids=thread_ids_int,
-            )
+        result = self.client.direct_profile_share(
+            user_id=int(user_id),
+            user_ids=target_ids_int,
+            thread_ids=thread_ids_int,
         )
+        return _convert_message(result, str(result.thread_id or "")) if result else None
 
 
 SUFFIXES = {

@@ -189,7 +189,8 @@ class TestInjection:
             seen.append(request)
             return httpx2.Response(200, json={"success": True})
 
-        return BridgeClient("http://bridge", transport=httpx2.MockTransport(handler))
+        transport = httpx2.MockTransport(handler)
+        return BridgeClient("http://bridge", sent_by="test", transport=transport)
 
     def test_calls_inside_a_tool_call_carry_its_trace(self, telemetry: Telemetry) -> None:
         seen: list[httpx2.Request] = []

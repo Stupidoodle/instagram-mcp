@@ -125,6 +125,7 @@ Now Claude can decide: engage with their "wait" or finish the thought.
 | `INSTAGRAM_USERNAME` / `INSTAGRAM_PASSWORD` | | Only needed to log in |
 | `INSTAGRAM_SESSION_FILE` | `.instagram_session` | Saved session |
 | `INSTAGRAM_SUBSCRIBE` | | Chats to stream on start: `alias=thread_id,...` |
+| `INSTAGRAM_SENT_BY` | `instagram-mcp` | The name its sends carry, so that other programs on the bridge know they aren't typed by hand |
 | `INSTAGRAM_IDLE_MINUTES` | `5` | Quiet minutes before an idle nudge (0 disables) |
 | `INSTAGRAM_IDLE_BACKOFF_AFTER_MINUTES` | `30` | When nudges start backing off |
 | `INSTAGRAM_IDLE_MAX_MINUTES` | `240` | Longest gap between nudges |

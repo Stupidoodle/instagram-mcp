@@ -134,11 +134,17 @@ class BridgeClient:
     """
 
     def __init__(
-        self, base_url: str, timeout: float = 60.0, *, transport: httpx2.BaseTransport | None = None
+        self,
+        base_url: str,
+        timeout: float = 60.0,
+        *,
+        sent_by: str,
+        transport: httpx2.BaseTransport | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self._http = httpx2.Client(
             base_url=self.base_url,
+            headers={"X-Sent-By": sent_by},  # marks every send as this program's
             timeout=timeout,
             transport=transport,
             event_hooks={"request": [_inject_trace]},

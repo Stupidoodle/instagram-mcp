@@ -59,7 +59,7 @@ def create_server(settings: Settings | None = None) -> MCPServer:
     instruments.persona = identity.persona or ""
     logger = setup_logging(settings.log_level)
 
-    _bridge = BridgeClient(settings.instagram_bridge_url)
+    _bridge = BridgeClient(settings.instagram_bridge_url, sent_by=settings.instagram_sent_by)
     self_user_id = _bridge.self_user_id()
     if not self_user_id:
         logger.warning(

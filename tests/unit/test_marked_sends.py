@@ -56,6 +56,18 @@ class TestTheEventOfASend:
         (event,) = await app.events()
         assert (event["item_id"], *_marks(event)) == (answer["message_id"], "key-1", "crm")
 
+    @pytest.mark.parametrize(
+        ("route", "what"),
+        [("/share_media", {"media_id": "1_2"}), ("/share_profile", {"user_id": str(HER)})],
+    )
+    async def test_a_share(self, app: Bridge, route: str, what: dict[str, str]) -> None:
+        body = {"thread_id": THREAD} | what
+        answer = await app.http.post(route, json=body, headers={"X-Sent-By": "crm"})
+        assert answer.json() == {"success": True}
+        app.push(app.instagram.threads[THREAD][-1])
+        (event,) = await app.events()
+        assert _marks(event) == (None, "crm")
+
     async def test_a_link_keeps_its_token_inside_the_link(self, app: Bridge) -> None:
         answer = (await app.send({"X-Sent-By": "crm"}, text="https://example.com")).json()
         item = dict(app.instagram.threads[THREAD][-1])

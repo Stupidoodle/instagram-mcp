@@ -621,20 +621,24 @@ class TestInstagramClientMediaOperations:
         assert result is not None
         instagram_client.client.direct_send_video.assert_called_once()
 
-    def test_share_media(self, instagram_client: InstagramClient) -> None:
-        instagram_client.client.direct_media_share.return_value = True
+    def test_share_media(
+        self, instagram_client: InstagramClient, mock_ig_message: MagicMock
+    ) -> None:
+        instagram_client.client.direct_media_share.return_value = mock_ig_message
 
         result = instagram_client.share_media("333333333", user_ids=["123"])
 
-        assert result is True
+        assert result is not None
         instagram_client.client.direct_media_share.assert_called_once()
 
-    def test_share_profile(self, instagram_client: InstagramClient) -> None:
-        instagram_client.client.direct_profile_share.return_value = True
+    def test_share_profile(
+        self, instagram_client: InstagramClient, mock_ig_message: MagicMock
+    ) -> None:
+        instagram_client.client.direct_profile_share.return_value = mock_ig_message
 
         result = instagram_client.share_profile("444444444", target_user_ids=["123"])
 
-        assert result is True
+        assert result is not None
         instagram_client.client.direct_profile_share.assert_called_once()
 
 

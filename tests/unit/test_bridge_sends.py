@@ -33,12 +33,11 @@ SENT = SimpleNamespace(
 @pytest.fixture
 def client_mock() -> MagicMock:
     client = MagicMock()
-    for name in ("reply_to_thread", "send_photo", "send_video", "send_voice"):
+    sends = ("reply_to_thread", "send_photo", "send_video", "send_voice")
+    for name in (*sends, "share_media", "share_profile"):
         getattr(client, name).return_value = SENT
     client.send_disappearing.return_value = "m2"
     client.react.return_value = True
-    client.share_media.return_value = True
-    client.share_profile.return_value = True
     return client
 
 
