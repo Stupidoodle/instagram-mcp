@@ -12,6 +12,7 @@ from instagram_mcp.event_log import EventLog
 from instagram_mcp.hourly_limits import HourlyLimits
 from instagram_mcp.marked_sends import MarkedSends
 from instagram_mcp.media import InboundMedia
+from instagram_mcp.media_files import MediaFiles
 from instagram_mcp.send_log import SendLog
 from tests.support.instagram import ME, THREAD, FakeInstagram, realtime
 
@@ -29,19 +30,23 @@ class Bridge:
     def __init__(self, folder: Path, http: httpx2.AsyncClient) -> None:
         self.http = http
         self.folder = folder
+        self.media, self.temporary = folder / "media", folder / "temporary"
         self.instagram = FakeInstagram()
         self.start()
 
     def start(self) -> None:
         """(Re)start the gateway; the state file stays."""
         g = self.gateway = Gateway.__new__(Gateway)  # no login, no MQTT
-        g.settings = MagicMock(instagram_media_dir=self.folder)
+        g.settings = MagicMock(
+            instagram_media_dir=self.media, instagram_ephemeral_dir=self.temporary
+        )
         g.client = self.instagram.client(self.folder)
         g.self_user_id, g.mqtt, g.seen_log = str(ME), None, None
         g.events, g._subscribers, g._loop = EventLog(10), set(), asyncio.get_running_loop()
         log = SendLog(self.folder / "bridge.db")
         g.sends = MarkedSends(log, g.client.new_send_token, hold=0.5)
         g.limits = HourlyLimits(self.folder / "bridge.db")
+        g.files = MediaFiles(self.media, self.temporary)
         g._media = InboundMedia(
             self_user_id=str(ME),
             download=g._download_media,
@@ -51,6 +56,11 @@ class Bridge:
             mark_own=g.sends.mark_event,
         )
         self.stream = g.add_subscriber()
+
+    def stop(self) -> None:
+        """Close the state file."""
+        self.gateway.sends.close()
+        self.gateway.limits.close()
 
     def push(self, item: dict[str, Any], **kwargs: Any) -> None:
         """A message arrives over MQTT (callable from any thread, like the reader's)."""

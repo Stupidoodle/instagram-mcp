@@ -26,7 +26,8 @@ import json
 import logging
 import sys
 import time
-from typing import TYPE_CHECKING, Any
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, cast
 
 import httpx2
 import uvicorn
@@ -37,7 +38,7 @@ from pydantic import ValidationError
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware import Middleware
-from starlette.responses import JSONResponse, StreamingResponse
+from starlette.responses import FileResponse, JSONResponse, StreamingResponse
 from starlette.routing import Route
 
 from instagram_mcp import instruments, replies
@@ -47,6 +48,7 @@ from instagram_mcp.client import (
     InstagramClientError,
     MessageNotFoundError,
     SessionError,
+    media_stem,
     save_url,
     share_downloads,
 )
@@ -58,6 +60,7 @@ from instagram_mcp.hourly_limits import HourlyLimits
 from instagram_mcp.http_telemetry import HttpServerTelemetry
 from instagram_mcp.marked_sends import MarkedSends, mark_from_headers
 from instagram_mcp.media import InboundMedia
+from instagram_mcp.media_files import MediaFiles, content_type
 from instagram_mcp.models.api import (
     ApproveRequest,
     DoneAnswer,
@@ -89,18 +92,19 @@ from instagram_mcp.telemetry import (
     configure_telemetry,
     shutdown_telemetry,
 )
+from instagram_mcp.uploads import is_upload, received_audio, received_visual
 from instagram_mcp.video import VIDEO_SUFFIXES, duration, frame_strip, has_audio, to_m4a
 
 if TYPE_CHECKING:
     import socket
     from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
-    from pathlib import Path
 
     from opentelemetry.trace import Span
     from pydantic import BaseModel
     from starlette.requests import Request
 
     from instagram_mcp.models.schemas import DirectMessage
+    from instagram_mcp.raven import ViewMode
 
 logger = logging.getLogger("instagram_mcp.bridge")
 
@@ -197,6 +201,9 @@ class Gateway:
             SendLog(self.settings.instagram_state_db), new_token=self.client.new_send_token
         )
         self.limits = HourlyLimits(self.settings.instagram_state_db)
+        self.files = MediaFiles(
+            self.settings.instagram_media_dir, self.settings.instagram_ephemeral_dir
+        )
         self.events = EventLog(self.settings.instagram_replay_events)
 
     # ── lifecycle ──────────────────────────────────────────────────────────
@@ -393,7 +400,7 @@ class Gateway:
         cover = None
         if share.preview_url:
             folder = self.settings.instagram_media_dir.resolve() / event.thread_id
-            stem = f"{event.thread_id[-6:]}-{event.item_id}-cover"
+            stem = f"{media_stem(event.thread_id, event.item_id)}-cover"
             try:
                 cover = str(save_url(share.preview_url, folder, stem))
             except Exception as exc:
@@ -575,12 +582,10 @@ async def _platform_send[T](
         instruments.send_duration.record(time.perf_counter() - start, labels)
 
 
-def _file_size(path: str) -> int | None:
+def _file_size(path: Path) -> int | None:
     """The size of a file to send, if it can be read."""
-    from pathlib import Path
-
     try:
-        return Path(path).stat().st_size
+        return path.stat().st_size
     except OSError, ValueError:
         return None
 
@@ -648,12 +653,12 @@ async def _body[M: BaseModel](request: Request, model: type[M]) -> M:
         raise ApiError(400, "bad_request", msg) from exc
 
 
-def _thread_id(value: Any) -> str:
-    """A thread id from a request; it goes into paths, so only digits will do."""
-    thread_id = str(value or "")
-    if not (thread_id.isascii() and thread_id.isdigit()):
-        raise ApiError(400, "bad_request", "thread_id required")
-    return thread_id
+def _id_param(request: Request, name: str) -> str:
+    """An id from the query; it goes into paths, so only digits will do."""
+    value = request.query_params.get(name, "")
+    if not (value.isascii() and value.isdigit()):
+        raise ApiError(400, "bad_request", f"{name} required")
+    return value
 
 
 def _model(answer: BaseModel) -> JSONResponse:
@@ -710,30 +715,60 @@ async def send(request: Request) -> JSONResponse:
 
 
 async def send_media(request: Request) -> JSONResponse:
-    """Send a photo or video to a thread."""
-    from pathlib import Path
-
+    """Send a photo or video to a thread: an uploaded one, or a file on this machine."""
+    if is_upload(request):
+        return await _send_uploaded_visual(request)
     body = await _json(request)
-    thread_id, path, kind = body.get("thread_id"), body.get("path"), body.get("kind", "photo")
-    if not thread_id or not path:
+    thread_id, file, kind = body.get("thread_id"), body.get("path"), body.get("kind", "photo")
+    if not thread_id or not file:
         raise ApiError(400, "bad_request", "thread_id and path required")
-    view_mode = body.get("view_mode")
-    if view_mode and view_mode not in ("once", "replayable"):
+    view_mode = _view_mode(body.get("view_mode"))
+    return await _send_visual(
+        request, thread_id, Path(file), video=kind == "video", view_mode=view_mode
+    )
+
+
+async def _send_uploaded_visual(request: Request) -> JSONResponse:
+    thread_id = _id_param(request, "thread_id")
+    view_mode = _view_mode(request.query_params.get("view_mode"))
+    async with received_visual(request) as path:
+        video = path.suffix in VIDEO_SUFFIXES
+        with _failures_answered():
+            return await _send_visual(request, thread_id, path, video=video, view_mode=view_mode)
+
+
+def _view_mode(value: Any) -> ViewMode | None:
+    """How often a photo or video may be seen; None for a normal one."""
+    if not value:
+        return None
+    if value not in ("once", "replayable"):
         raise ApiError(400, "bad_request", "view_mode must be 'once' or 'replayable'")
-    media, size = ("video" if kind == "video" else "image"), _file_size(path)
+    return cast("ViewMode", value)
+
+
+async def _send_visual(
+    request: Request,
+    thread_id: str,
+    path: Path,
+    *,
+    video: bool,
+    view_mode: ViewMode | None,
+) -> JSONResponse:
+    """Send a photo or video file, for good or to be seen once or twice."""
+    media, size = ("video" if video else "image"), _file_size(path)
     client = gw().client
 
     async def call() -> SentMessage | None:
-        fn = client.send_video if kind == "video" else client.send_photo
+        fn = client.send_video if video else client.send_photo
         message = await _platform_send(
-            media, size, fn, path=Path(path), thread_ids=[thread_id], reply_thread=thread_id
+            media, size, fn, path=path, thread_ids=[thread_id], reply_thread=thread_id
         )
         return _sent(message)
 
     async def call_disappearing() -> SentMessage | None:
         send_call = client.send_disappearing
         item_id = await _platform_send(
-            media, size, send_call, Path(path), thread_id, view_mode, reply_thread=thread_id
+            media, size, send_call, path, thread_id, view_mode, reply_thread=thread_id
         )
         return SentMessage(item_id, thread_id) if item_id else None
 
@@ -745,18 +780,28 @@ async def send_media(request: Request) -> JSONResponse:
 
 
 async def send_voice(request: Request) -> JSONResponse:
-    """Send a voice message to a thread."""
-    from pathlib import Path
-
+    """Send a voice message to a thread: an uploaded one, or a file on this machine."""
+    if is_upload(request):
+        return await _send_uploaded_voice(request)
     body = await _json(request)
-    thread_id, path = body.get("thread_id"), body.get("path")
-    if not thread_id or not path:
+    thread_id, file = body.get("thread_id"), body.get("path")
+    if not thread_id or not file:
         raise ApiError(400, "bad_request", "thread_id and path required")
+    return await _send_audio(request, thread_id, Path(file))
 
+
+async def _send_uploaded_voice(request: Request) -> JSONResponse:
+    thread_id = _id_param(request, "thread_id")
+    async with received_audio(request) as path:
+        with _failures_answered():
+            return await _send_audio(request, thread_id, path)
+
+
+async def _send_audio(request: Request, thread_id: str, path: Path) -> JSONResponse:
     async def call() -> SentMessage | None:
         voice, size = gw().client.send_voice, _file_size(path)
         message = await _platform_send(
-            "audio", size, voice, Path(path), thread_id, reply_thread=thread_id
+            "audio", size, voice, path, thread_id, reply_thread=thread_id
         )
         return _sent(message)
 
@@ -919,6 +964,20 @@ async def download(request: Request) -> JSONResponse:
     return JSONResponse({"success": True, "path": str(path.resolve())})
 
 
+async def media(request: Request) -> FileResponse:
+    """The file of a message: as it was kept, or fetched now."""
+    thread_id, message_id = _id_param(request, "thread_id"), _id_param(request, "message_id")
+    cursor = request.query_params.get("cursor") or None
+    g = gw()
+    path = await run_in_threadpool(g.files.stored, thread_id, message_id)
+    if path is None:
+        folder = g.settings.instagram_media_dir.resolve() / thread_id
+        temporary = g.files.temporary_dir.resolve()
+        path = await _ask(g.client.fetch_media, thread_id, message_id, folder, temporary, cursor)
+    headers = {"Cache-Control": "no-store"}
+    return FileResponse(path, media_type=content_type(path), headers=headers)
+
+
 def _thread_json(thread: Any) -> dict[str, Any]:
     """Serialize a thread to the bridge's JSON shape."""
     users = [
@@ -973,7 +1032,7 @@ async def messages(request: Request) -> JSONResponse:
 
 async def history(request: Request) -> JSONResponse:
     """One page of a thread's messages, from a cursor on."""
-    thread_id = _thread_id(request.query_params.get("thread_id"))
+    thread_id = _id_param(request, "thread_id")
     cursor = request.query_params.get("cursor") or None
     page = await _ask(gw().client.get_history, thread_id, cursor)
     users = [PersonRow.model_validate(u.model_dump()) for u in page.thread.users]
@@ -1084,6 +1143,7 @@ def build_app() -> Starlette:
         Route("/react", react, methods=["POST"]),
         Route("/mark_read", mark_read, methods=["POST"]),
         Route("/typing", typing, methods=["POST"]),
+        Route("/media", media),
         Route("/download", download, methods=["POST"]),
         Route("/open_share", open_share, methods=["POST"]),
         Route("/transcribe_share", transcribe_share, methods=["POST"]),

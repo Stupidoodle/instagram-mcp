@@ -10,6 +10,7 @@ import logging
 import sys
 import tempfile
 import time
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -65,6 +66,17 @@ class SessionError(InstagramClientError):
 
 class MessageNotFoundError(InstagramClientError):
     """Raised when a message isn't where it was looked for."""
+
+
+class NoMediaError(InstagramClientError):
+    """Raised when a message has no photo, video or voice clip."""
+
+    def __init__(self, message_id: str, item_type: str | None) -> None:
+        super().__init__(f"message {message_id} ({item_type}) has no downloadable media")
+
+
+class DownloadError(InstagramClientError):
+    """Raised when Instagram's file server doesn't hand over a file."""
 
 
 def _convert_user(user: IGUser) -> ThreadUser:
@@ -1009,10 +1021,12 @@ class InstagramClient:
                 files.append(save_url(str(url), folder, _share_stem(thread_id, message_id, number)))
         return _with_media(share, media), files
 
-    def _find_message(self, thread_id: str, message_id: str) -> IGDirectMessage:
-        """A message among the latest 100 of its thread."""
+    def _find_message(
+        self, thread_id: str, message_id: str, cursor: str | None = None
+    ) -> IGDirectMessage:
+        """A message among the latest 100 of its thread, or the 100 from a cursor on."""
         request = self.client.private_request
-        item = self._retry_on_rate_limit(history.find, request, thread_id, message_id)
+        item = self._retry_on_rate_limit(history.find, request, thread_id, message_id, cursor)
         if item is None:
             msg = f"message {message_id} not found in this thread"
             raise MessageNotFoundError(msg)
@@ -1027,9 +1041,9 @@ class InstagramClient:
     ) -> Path:
         """Download the photo, video or voice clip of a message.
 
-        Disappearing photos: "keep in chat" ones are saved like any photo. View-once and
-        replayable ones are only saved into ``ephemeral_folder`` (owner-only, swept by
-        the caller); without one they are refused.
+        Disappearing photos are saved like any photo while ``PERMANENT_MEDIA`` is on. With
+        it off, only "keep in chat" ones are: view-once and replayable ones then go into
+        ``ephemeral_folder`` (owner-only, swept by the caller) or are refused without one.
 
         Args:
             thread_id: ID of the thread.
@@ -1046,25 +1060,59 @@ class InstagramClient:
         """
         item = self._find_message(thread_id, message_id)
         ephemeral = False
-        if item.item_type == "raven_media":
-            visual = item.visual_media
-            if getattr(visual, "view_mode", None) != "permanent" and not self.PERMANENT_MEDIA:
-                if ephemeral_folder is None:
-                    msg = "view-once media is only downloaded into a temporary folder"
-                    raise InstagramClientError(msg)
-                folder, ephemeral = ephemeral_folder, True
-            url = _visual_media_url(visual)
-        else:
-            media = item.media
-            url = media and (media.video_url or media.audio_url or media.thumbnail_url)
+        if _disappears(item) and not self.PERMANENT_MEDIA:
+            if ephemeral_folder is None:
+                msg = "view-once media is only downloaded into a temporary folder"
+                raise InstagramClientError(msg)
+            folder, ephemeral = ephemeral_folder, True
+        url = _media_url(item)
         if not url:
-            msg = f"message {message_id} ({item.item_type}) has no downloadable media"
-            raise InstagramClientError(msg)
-        path = save_url(str(url), folder, f"{thread_id[-6:]}-{message_id}")
-        if ephemeral:
-            folder.chmod(0o700)
-            path.chmod(0o600)
-        return path
+            raise NoMediaError(message_id, item.item_type)
+        stem = media_stem(thread_id, message_id)
+        return _save_privately(url, folder, stem) if ephemeral else save_url(url, folder, stem)
+
+    def fetch_media(
+        self,
+        thread_id: str,
+        message_id: str,
+        folder: Path,
+        temporary_folder: Path,
+        cursor: str | None = None,
+    ) -> Path:
+        """Download what a message shows, for somebody who asks for it once.
+
+        It goes into the temporary folder, which is owner-only and swept by the caller. Not
+        so view-once and replayable media while ``PERMANENT_MEDIA`` is on: that is kept,
+        since Instagram may not hand it out again.
+
+        Args:
+            thread_id: ID of the thread.
+            message_id: ID of the message.
+            folder: Where media is kept.
+            temporary_folder: Where the rest goes.
+            cursor: The history cursor of the page the message is on; None for a new one.
+
+        Returns:
+            Path: Its photo, video or voice clip, or else the cover of what it shares.
+
+        Raises:
+            MessageNotFoundError: If the message isn't found.
+            NoMediaError: If it shows nothing, or Instagram doesn't give it any more.
+            DownloadError: If the file could not be fetched.
+        """
+        item = self._find_message(thread_id, message_id, cursor)
+        share = share_from_message(item)
+        url = _media_url(item) or (share.preview_url if share else None)
+        if not url:
+            raise NoMediaError(message_id, item.item_type)
+        stem = media_stem(thread_id, message_id)
+        try:
+            if _disappears(item) and self.PERMANENT_MEDIA:
+                return save_url(url, folder, stem)
+            return _save_privately(url, temporary_folder, stem)
+        except httpx2.HTTPError as exc:
+            msg = f"the file could not be fetched: {type(exc).__name__}"
+            raise DownloadError(msg) from exc
 
     def send_voice(self, path: Path, thread_id: str) -> DirectMessage | None:
         """Send an audio file as a voice message.
@@ -1216,7 +1264,7 @@ class InstagramClient:
         )
 
 
-_SUFFIXES = {
+SUFFIXES = {
     "image/jpeg": ".jpg",
     "image/png": ".png",
     "image/webp": ".webp",
@@ -1238,8 +1286,13 @@ def _with_media(share: Share, media: Any) -> Share:
     )
 
 
+def media_stem(thread_id: str, message_id: str) -> str:
+    """The name, without its suffix, a message's media is saved under."""
+    return f"{thread_id[-6:]}-{message_id}"
+
+
 def _share_stem(thread_id: str, message_id: str, number: int | str) -> str:
-    return f"{thread_id[-6:]}-{message_id}-{number}"
+    return f"{media_stem(thread_id, message_id)}-{number}"
 
 
 def share_downloads(folder: Path, thread_id: str, message_id: str) -> list[Path]:
@@ -1255,13 +1308,23 @@ def save_url(url: str, folder: Path, stem: str) -> Path:
     response.raise_for_status()
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"{stem}{_suffix_for(response.headers.get('content-type', ''), url)}"
-    path.write_bytes(response.content)
+    part = folder / f".{uuid.uuid4().hex}.part"  # so nobody ever reads half a file
+    part.write_bytes(response.content)
+    return part.replace(path)
+
+
+def _save_privately(url: str, folder: Path, stem: str) -> Path:
+    """Download a URL into a folder that is closed to others before the file is written."""
+    folder.mkdir(parents=True, exist_ok=True)
+    folder.chmod(0o700)
+    path = save_url(url, folder, stem)
+    path.chmod(0o600)
     return path
 
 
 def _suffix_for(content_type: str, url: str) -> str:
     """File suffix from the response type, else from the URL path."""
-    known = _SUFFIXES.get(content_type.split(";", 1)[0].strip())
+    known = SUFFIXES.get(content_type.split(";", 1)[0].strip())
     if known:
         return known
     return Path(httpx2.URL(url).path).suffix or ".bin"
@@ -1277,6 +1340,20 @@ def _convert_reactions(reactions: Any) -> list[Reaction]:
         if sender is not None:
             found.append(Reaction(user_id=str(sender), emoji="❤️"))
     return found
+
+
+def _disappears(item: IGDirectMessage) -> bool:
+    """Whether a message is a view-once or replayable photo or video."""
+    return item.item_type == "raven_media" and _view_mode(item) != "permanent"
+
+
+def _media_url(item: IGDirectMessage) -> str | None:
+    """Where a message's photo, video or voice clip lies, if it has one."""
+    if item.item_type == "raven_media":
+        return _visual_media_url(item.visual_media)
+    media = item.media
+    url = media and (media.video_url or media.audio_url or media.thumbnail_url)
+    return str(url) if url else None
 
 
 def _visual_media_url(visual: Any) -> str | None:

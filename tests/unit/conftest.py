@@ -24,3 +24,4 @@ async def app(tmp_path: Path) -> AsyncIterator[Bridge]:
         running = Bridge(tmp_path, http)
         with patch.object(bridge, "gw", lambda: running.gateway):
             yield running
+        running.stop()

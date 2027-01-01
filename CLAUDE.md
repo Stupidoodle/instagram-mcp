@@ -52,6 +52,8 @@ src/instagram_mcp/
 ├── config.py           # Configuration management
 ├── bridge.py           # HTTP bridge: the one login, event stream, routes (docs/bridge-api.md)
 ├── history.py          # A chat's messages page by page, with a cursor
+├── media_files.py      # Finds the stored file of a message, by ids only
+├── uploads.py          # A file sent as the request's body
 ├── hourly_limits.py    # Built-in limits on look-ups, first messages and accepted requests
 ├── errors.py           # Error answers with a stable code
 ├── marked_sends.py     # Idempotency-Key and X-Sent-By: at most once, recognised on the stream

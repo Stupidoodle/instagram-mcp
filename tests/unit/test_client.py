@@ -801,7 +801,9 @@ class TestChannelClientMethods:
         """The messages a thread holds, for what looks one up."""
         self.chat: list[MagicMock] = []
 
-        def find(_request: Any, _thread_id: str, message_id: str) -> MagicMock | None:
+        def find(
+            _request: Any, _thread_id: str, message_id: str, _cursor: str | None
+        ) -> MagicMock | None:
             return next((m for m in self.chat if m.id == message_id), None)
 
         monkeypatch.setattr(history, "find", find)

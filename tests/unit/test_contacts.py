@@ -161,6 +161,7 @@ async def test_a_few_an_hour_also_across_a_restart(
     for _ in range(PER_HOUR[action]):
         assert (await _post(app, path, body)).status_code == 200
     asked = len(app.instagram.requests)
+    app.stop()
     app.start()
     answer = await _post(app, path, body)
     assert (answer.status_code, answer.json()["code"]) == (429, "hourly_limit")
@@ -168,8 +169,9 @@ async def test_a_few_an_hour_also_across_a_restart(
     assert len(app.instagram.requests) == asked
 
 
-def test_the_hour_rolls(tmp_path: Path) -> None:
+def test_the_hour_rolls(tmp_path: Path, request: pytest.FixtureRequest) -> None:
     limits = HourlyLimits(tmp_path / "bridge.db")
+    request.addfinalizer(limits.close)
     for minute in range(PER_HOUR["first_message"]):
         limits.take("first_message", now=minute * 60.0)
     with pytest.raises(ApiError) as refusal:

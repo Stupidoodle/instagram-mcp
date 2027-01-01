@@ -36,7 +36,8 @@ from instagrapi.exceptions import (
 )
 from starlette.responses import JSONResponse
 
-from instagram_mcp.client import MessageNotFoundError
+from instagram_mcp.client import DownloadError, MessageNotFoundError, NoMediaError
+from instagram_mcp.video import FFmpegError
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -104,7 +105,12 @@ _KNOWN: tuple[tuple[tuple[type[Exception], ...], Failure], ...] = (
     ),
     ((MessageNotFoundError,), Failure(404, "not_found", "no such message in this chat")),
     ((ClientNotFoundError, NotFoundError), Failure(404, "not_found", "Instagram has no such item")),
-    ((CalledProcessError,), Failure(415, "unsupported_media", "the file could not be converted")),
+    ((NoMediaError,), Failure(422, "no_media", "this message has no file, or no longer")),
+    ((DownloadError,), Failure(502, "download_failed", "Instagram did not hand over the file")),
+    (
+        (CalledProcessError, FFmpegError),
+        Failure(415, "unsupported_media", "the file could not be converted"),
+    ),
 )
 
 

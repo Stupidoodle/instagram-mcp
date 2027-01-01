@@ -99,7 +99,7 @@ class TestIdempotencyKey:
 
     async def test_it_survives_a_restart(self, app: Bridge) -> None:
         first = await app.send(MARKS)
-        app.gateway.sends.close()
+        app.stop()
         app.start()
         assert (await app.send(MARKS)).json() == first.json()
         assert len(app.instagram.threads[THREAD]) == 1

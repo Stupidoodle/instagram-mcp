@@ -75,9 +75,10 @@ def page(request: Request, thread_id: str, cursor: str | None = None) -> Page:
     return Page(thread, _next_cursor(raw, cursor) if items else None)
 
 
-def find(request: Request, thread_id: str, message_id: str) -> DirectMessage | None:
-    """A message among the newest 100 of a chat."""
-    cursor = None
+def find(
+    request: Request, thread_id: str, message_id: str, cursor: str | None = None
+) -> DirectMessage | None:
+    """A message among the newest 100 of a chat, or the 100 from a cursor on."""
     for _ in range(SEARCH_PAGES):
         found = page(request, thread_id, cursor)
         for message in found.thread.messages:

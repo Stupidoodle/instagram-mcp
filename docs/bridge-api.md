@@ -23,12 +23,15 @@ some errors without a `code`.
 | `signed_out` | 503 | Instagram wants this account to sign in again | no |
 | `not_allowed` | 403 | Instagram does not let this account write to them | no |
 | `not_found` | 404 | No such message, chat or account | no |
+| `too_large` | 413 | An upload of more than 25 MiB | no |
 | `unsupported_media` | 415 | The file can't be sent or converted | no |
+| `no_media` | 422 | The message has no file, or Instagram doesn't give it any more | |
+| `download_failed` | 502 | Instagram's file server didn't hand the file over | |
 | `refused` | 502 | Instagram said no for another reason | no |
 | `no_answer` | 502 | Instagram did not confirm it | maybe |
 
 `/send`, `/send_media` and `/send_voice` keep status 500 for an exception behind them, as
-before; the `code` is the same.
+before; the `code` is the same. An upload to them answers with the status above.
 
 ## Sending
 
@@ -46,6 +49,31 @@ Each answers
 
 A view-once or replayable send has no `timestamp`, and now and then no `message_id` (both
 `null`): Instagram's answer doesn't always name the message. Its event does.
+
+### Uploads
+
+`/send_media` and `/send_voice` also take the file itself in place of a path on the
+bridge's machine. The body is the file, `Content-Type` says what it is, and the rest goes
+into the query:
+
+```
+POST /send_media?thread_id=3402...&view_mode=once
+Content-Type: image/jpeg
+
+<the bytes>
+```
+
+| Route | `Content-Type` | Query |
+|---|---|---|
+| `POST /send_media` | `image/jpeg`, `image/png`, `image/webp`, `video/mp4` (H.264) | `thread_id`, `view_mode` (optional) |
+| `POST /send_voice` | any `audio/*` that ffmpeg reads; always converted to what Instagram takes | `thread_id` |
+
+At most 25 MiB. Other types are 415 `unsupported_media`; HEIC photos and `.mov` videos from
+an iPhone have to be converted first. The file lies in an owner-only temporary folder while
+it is being sent and is deleted right after. The answer, the headers and everything else
+are the same as with a path.
+
+### Replying to a message
 
 `quoted_message_id` makes the text a reply to that message, shown above it. It is looked
 for among the newest 100 messages of the chat; when it isn't there the answer is 404
@@ -145,6 +173,25 @@ kept in the chat. `idempotency_key` and `sent_by` are there for a day after the 
 
 `GET /messages` and `GET /thread` (`?thread_id=&amount=`) give the newest messages with the
 same fields.
+
+## Media
+
+### `GET /media?thread_id=&message_id=&cursor=`
+
+The file of a message as bytes: its photo, video or voice clip, or else the cover of the
+reel, post or story it shares. `Content-Type` and `Content-Length` are set. Voice clips come
+as the MP4 files Instagram stores, sometimes typed `video/mp4`; the message says what it is.
+
+- A file the bridge already has is served as it is. Otherwise it is fetched from Instagram
+  into the temporary folder, which only the bridge's user can open, and deleted after
+  `INSTAGRAM_EPHEMERAL_TTL_MINUTES`.
+- The message is looked for among the newest 100 of its chat. For an older one, pass the
+  `cursor` of the `/history` page it was on (`null` means leave it out).
+- View-once and replayable photos and videos are kept with the media that arrives live,
+  since Instagram may not hand them out again (`no_media` when it doesn't). That is
+  `PERMANENT_MEDIA` in `client.py`; switched off, they only go into the temporary folder.
+- The ids are all a caller can say. A path is never taken, and a link that leads out of the
+  media folders is not followed.
 
 ## Events
 
