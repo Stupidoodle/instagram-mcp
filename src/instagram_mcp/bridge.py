@@ -26,6 +26,7 @@ import json
 import logging
 import sys
 import time
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -67,12 +68,13 @@ from instagram_mcp.models.api import (
     FirstMessageAnswer,
     FirstMessageRequest,
     HistoryAnswer,
+    InboxAnswer,
     MessageRow,
     PersonRow,
     ResolveAnswer,
     ResolveRequest,
     SentAnswer,
-    local_iso,
+    ThreadRow,
 )
 from instagram_mcp.mqtt.events import (
     Event,
@@ -103,12 +105,14 @@ if TYPE_CHECKING:
     from pydantic import BaseModel
     from starlette.requests import Request
 
-    from instagram_mcp.models.schemas import DirectMessage
+    from instagram_mcp.models.schemas import DirectMessage, DirectThread
     from instagram_mcp.raven import ViewMode
 
 logger = logging.getLogger("instagram_mcp.bridge")
 
 PLATFORM = instruments.PLATFORM
+NOBODY = "0"
+"""The ``user_id`` of an event that doesn't say whose it is, as most unsends."""
 
 # The SSE ``type`` of each event class (the values of ``dm.bridge.events.published``).
 _EVENT_TYPES: dict[type[Event], str] = {
@@ -326,12 +330,18 @@ class Gateway:
                 logger.warning("Could not record a seen event", exc_info=True)
         payload = event_to_dict(event)
         if payload is not None:
+            if "user_id" in payload:
+                payload["is_from_me"] = self._is_from_me(payload["user_id"])
             carrier: dict[str, str] = {}
             inject(carrier)  # the event span's context, so consumers continue its trace
             if "traceparent" in carrier:
                 payload["traceparent"] = carrier["traceparent"]
             self._fan_out(self.events.record(json.dumps(payload)))
             instruments.events_published.add(1, {"platform": PLATFORM, "type": payload["type"]})
+
+    def _is_from_me(self, user_id: str) -> bool | None:
+        """Whether the account itself did it; None when the raw event names nobody."""
+        return None if user_id == NOBODY else user_id == self.self_user_id
 
     def _download_media(self, event: MessageEvent) -> Path:
         """Download an inbound message's media (on a worker thread)."""
@@ -667,9 +677,17 @@ def _model(answer: BaseModel) -> JSONResponse:
     return JSONResponse(answer.model_dump(mode="json"))
 
 
+def _done(*, ok: bool) -> JSONResponse:
+    """The answer to an action; its status stays 200, as the clients expect."""
+    if ok:
+        return _model(DoneAnswer())
+    return JSONResponse({"success": False, "error": REFUSED.message, "code": REFUSED.code})
+
+
 def _err(message: str, code: int = 400) -> JSONResponse:
-    """A {success: false, error} response with the given status code."""
-    return JSONResponse({"success": False, "error": message}, status_code=code)
+    """A {success: false, error} response; a bad request says so in ``code`` too."""
+    body = {"success": False, "error": message} | ({"code": "bad_request"} if code == 400 else {})
+    return JSONResponse(body, status_code=code)
 
 
 async def health(_request: Request) -> JSONResponse:
@@ -868,7 +886,7 @@ async def react(request: Request) -> JSONResponse:
     ok = await _platform_send(
         "reaction", None, react_call, thread_id, message_id, emoji, remove=remove
     )
-    return JSONResponse({"success": bool(ok)})
+    return _done(ok=ok)
 
 
 async def mark_read(request: Request) -> JSONResponse:
@@ -878,7 +896,7 @@ async def mark_read(request: Request) -> JSONResponse:
     if not thread_id or not message_id:
         return _err("thread_id and message_id required")
     ok = await run_in_threadpool(gw().client.mark_seen, thread_id, message_id)
-    return JSONResponse({"success": bool(ok)})
+    return _done(ok=ok)
 
 
 async def typing(request: Request) -> JSONResponse:
@@ -904,7 +922,7 @@ async def unsend(request: Request) -> JSONResponse:
     if not thread_id or not message_id:
         return _err("thread_id and message_id required")
     ok = await run_in_threadpool(gw().client.delete_message, thread_id, message_id)
-    return JSONResponse({"success": bool(ok)})
+    return _done(ok=ok)
 
 
 async def seen(request: Request) -> JSONResponse:
@@ -979,22 +997,9 @@ async def media(request: Request) -> FileResponse:
     return FileResponse(path, media_type=content_type(path), headers=headers)
 
 
-def _thread_json(thread: Any) -> dict[str, Any]:
+def _thread_json(thread: DirectThread) -> dict[str, Any]:
     """Serialize a thread to the bridge's JSON shape."""
-    users = [
-        {"user_id": u.user_id, "username": u.username, "full_name": u.full_name}
-        for u in thread.users
-    ]
-    last = getattr(thread, "last_activity_at", None)
-    return {
-        "thread_id": thread.thread_id,
-        "thread_title": thread.thread_title,
-        "users": users,
-        "is_group": thread.is_group,
-        "is_muted": getattr(thread, "is_muted", False),
-        "unread": getattr(thread, "unread", False),
-        "last_activity_at": local_iso(last) if last else None,
-    }
+    return ThreadRow.of(thread).model_dump(mode="json")
 
 
 async def threads(request: Request) -> JSONResponse:
@@ -1002,6 +1007,17 @@ async def threads(request: Request) -> JSONResponse:
     amount = int(request.query_params.get("amount", "20"))
     result = await run_in_threadpool(gw().client.get_threads, amount)
     return JSONResponse({"threads": [_thread_json(t) for t in result]})
+
+
+async def inbox(request: Request) -> JSONResponse:
+    """One page of the chats, from a cursor on."""
+    cursor = request.query_params.get("cursor") or None
+    which = request.query_params.get("pending") or "false"
+    if which not in ("true", "false"):
+        raise ApiError(400, "bad_request", "pending is true or false")
+    page = await _ask(partial(gw().client.get_inbox, cursor, pending=which == "true"))
+    threads = [ThreadRow.of(thread) for thread in page.threads]
+    return _model(InboxAnswer(threads=threads, cursor=cursor, next_cursor=page.next_cursor))
 
 
 async def search(request: Request) -> JSONResponse:
@@ -1036,7 +1052,7 @@ async def history(request: Request) -> JSONResponse:
     thread_id = _id_param(request, "thread_id")
     cursor = request.query_params.get("cursor") or None
     page = await _ask(gw().client.get_history, thread_id, cursor)
-    users = [PersonRow.model_validate(u.model_dump()) for u in page.thread.users]
+    users = [PersonRow.of(user) for user in page.thread.users]
     return _model(
         HistoryAnswer(
             thread_id=thread_id,
@@ -1151,6 +1167,7 @@ def build_app() -> Starlette:
         Route("/seen", seen),
         Route("/unsend", unsend, methods=["POST"]),
         Route("/threads", threads),
+        Route("/inbox", inbox),
         Route("/thread", thread),
         Route("/thread_search", search),
         Route("/messages", messages),

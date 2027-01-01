@@ -27,12 +27,13 @@ from instagrapi.exceptions import (
     TwoFactorRequired,
 )
 
-from instagram_mcp import history, instagrapi_patches, send_token
+from instagram_mcp import history, inbox, instagrapi_patches, send_token
 from instagram_mcp.links import unwrap_link
 from instagram_mcp.models.schemas import (
     DirectMessage,
     DirectThread,
     HistoryPage,
+    InboxPage,
     MediaType,
     MessageContent,
     Reaction,
@@ -892,6 +893,20 @@ class InstagramClient:
         viewer_id = str(self.client.user_id) if self.client.user_id else None
         thread = _convert_thread(page.thread, include_messages=True, viewer_id=viewer_id)
         return HistoryPage(thread=thread, next_cursor=page.next_cursor)
+
+    def get_inbox(self, cursor: str | None = None, *, pending: bool = False) -> InboxPage:
+        """One page of the chats, newest first; a rate limit is raised at once.
+
+        Args:
+            cursor: The next_cursor of the page before; None starts at the newest.
+            pending: The message requests in place of the inbox.
+
+        Returns:
+            InboxPage: The threads without messages, and where the next page starts.
+        """
+        page = inbox.page(self.client, cursor, pending=pending)
+        threads = [_convert_thread(thread) for thread in page.threads]
+        return InboxPage(threads=threads, next_cursor=page.next_cursor)
 
     def get_seq_id(self) -> int:
         """Get the Iris sequence ID for MQTT subscription.

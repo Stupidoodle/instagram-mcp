@@ -144,6 +144,21 @@ async def test_a_missing_file_has_no_size(http: httpx2.AsyncClient, telemetry: T
 
 
 @pytest.mark.parametrize(
+    ("route", "method"),
+    [("/react", "react"), ("/mark_read", "mark_seen"), ("/unsend", "delete_message")],
+)
+async def test_an_action_instagram_refused(
+    http: httpx2.AsyncClient, client_mock: MagicMock, route: str, method: str
+) -> None:
+    getattr(client_mock, method).return_value = False
+    resp = await http.post(route, json={"thread_id": THREAD, "message_id": "1"})
+    answer = resp.json()
+    assert (resp.status_code, answer["success"], answer["code"]) == (200, False, "refused")
+    resp = await http.post(route, json={"thread_id": THREAD})
+    assert (resp.status_code, resp.json()["code"]) == (400, "bad_request")
+
+
+@pytest.mark.parametrize(
     ("route", "body", "kind"),
     [
         ("/react", {"message_id": "i1", "emoji": "🔥"}, "reaction"),

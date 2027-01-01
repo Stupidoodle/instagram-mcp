@@ -47,6 +47,7 @@ class FakeInstagram:
     def __init__(self) -> None:
         self.requests: list[tuple[str, dict[str, Any]]] = []
         self.threads: dict[str, list[dict[str, Any]]] = {THREAD: []}
+        self.requested: list[str] = []  # the chats in the message requests
         self.users = [user()]
         self.is_group = False
         self.accounts = {"alex.m": HER}
@@ -97,6 +98,8 @@ class FakeInstagram:
             return self._broadcast(data or {})
         if self.answer_with is not None:
             raise self.answer_with
+        if endpoint in ("direct_v2/inbox/", "direct_v2/pending_inbox/"):
+            return {"inbox": self._inbox(endpoint, params or {}), "status": "ok"}
         if endpoint.startswith("users/"):
             return self._account(endpoint.split("/")[1])
         if endpoint.endswith("/approve/"):
@@ -133,6 +136,17 @@ class FakeInstagram:
         private = {"biography": "private words", "follower_count": 12}
         return {"user": user(self.accounts[username], username) | private}
 
+    def _inbox(self, endpoint: str, params: dict[str, Any]) -> dict[str, Any]:
+        chats = self.requested if "pending" in endpoint else list(self.threads)
+        start = int(params.get("cursor", 0))
+        end = start + self.page_size
+        unreadable = {"item_id": "1"}  # instagrapi can't: no time, no sender, no kind
+        return {
+            "threads": [_thread_json(self, chat, [unreadable], True) for chat in chats[start:end]],
+            "has_older": end < len(chats),
+            "oldest_cursor": str(end),
+        }
+
     def _thread(self, thread_id: str, params: dict[str, Any]) -> dict[str, Any]:
         newest_first = self.threads[thread_id][::-1]
         cursor = params.get("cursor")
@@ -154,6 +168,7 @@ def _thread_json(
         "admin_user_ids": [],
         "last_activity_at": START_US,
         "muted": False,
+        "read_state": 0,
         "named": False,
         "canonical": True,
         "pending": False,

@@ -148,3 +148,15 @@ class HistoryPage(BaseModel):
 
     thread: DirectThread = Field(..., description="The thread with the page's messages")
     next_cursor: str | None = Field(default=None, description="Where the next page starts")
+
+
+class InboxPage(BaseModel):
+    """One page of the chats, newest first.
+
+    Attributes:
+        threads: The threads, without messages.
+        next_cursor: Where the older ones start; None at the end.
+    """
+
+    threads: list[DirectThread] = Field(..., description="The threads of this page")
+    next_cursor: str | None = Field(default=None, description="Where the next page starts")

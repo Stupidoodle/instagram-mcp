@@ -10,7 +10,7 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, PlainSeriali
 from instagram_mcp.models.schemas import Reaction
 
 if TYPE_CHECKING:
-    from instagram_mcp.models.schemas import DirectMessage
+    from instagram_mcp.models.schemas import DirectMessage, DirectThread, ThreadUser
     from instagram_mcp.send_log import SendMark
 
 
@@ -88,6 +88,44 @@ class PersonRow(BaseModel):
     user_id: str
     username: str = Field(..., description="Their handle")
     full_name: str
+
+    @classmethod
+    def of(cls, user: ThreadUser) -> PersonRow:
+        """Somebody in a chat."""
+        return cls(user_id=user.user_id, username=user.username, full_name=user.full_name)
+
+
+class ThreadRow(BaseModel):
+    """A chat, without its messages."""
+
+    thread_id: str
+    thread_title: str
+    users: list[PersonRow] = Field(..., description="Who is in it, without the account itself")
+    is_group: bool
+    is_muted: bool
+    unread: bool
+    last_activity_at: LocalTime | None
+
+    @classmethod
+    def of(cls, thread: DirectThread) -> ThreadRow:
+        """A chat as the routes that list chats give it."""
+        return cls(
+            thread_id=thread.thread_id,
+            thread_title=thread.thread_title,
+            users=[PersonRow.of(user) for user in thread.users],
+            is_group=thread.is_group,
+            is_muted=thread.is_muted,
+            unread=thread.unread,
+            last_activity_at=thread.last_activity_at,
+        )
+
+
+class InboxAnswer(BaseModel):
+    """One page of the chats, newest first."""
+
+    threads: list[ThreadRow]
+    cursor: str | None = Field(..., description="Where this page started; null at the newest")
+    next_cursor: str | None = Field(..., description="Where the older ones start; null at the end")
 
 
 class MessageRow(BaseModel):

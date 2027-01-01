@@ -82,8 +82,8 @@ messages can't.
 
 ### `Idempotency-Key` and `X-Sent-By`
 
-These three and `/first_message` take two optional headers. An empty one counts as absent; anything that breaks
-the rules is 400 `bad_request` and nothing is sent.
+These three and `/first_message` take two optional headers. An empty one counts as absent;
+anything that breaks the rules is 400 `bad_request` and nothing is sent.
 
 | Header | | |
 |---|---|---|
@@ -170,27 +170,56 @@ the next page. It is `null` once the first message of the chat has been reached.
 `username` is the sender's full name when there is one (older clients rely on that).
 `handle` is the real handle; it is `null` for the account's own messages and for somebody
 who has left the group. `quoted_message_id` is the message this one replies to.
-`view_mode` is set on disappearing
-photos and videos (`media_type` `raven_media`): `once`, `replayable`, or `permanent` for one
-kept in the chat. `idempotency_key` and `sent_by` are there for a day after the send.
+`view_mode` is set on disappearing photos and videos (`media_type` `raven_media`): `once`,
+`replayable`, or `permanent` for one kept in the chat. `idempotency_key` and `sent_by` are
+there for a day after the send.
 
 `GET /messages` and `GET /thread` (`?thread_id=&amount=`) give the newest messages with the
 same fields.
 
-### Chats
+## Chats
 
-`GET /threads?amount=`, `GET /pending`, `GET /thread` and `GET /history` describe a chat with
-`is_group` and its `users`, without the account itself. There `username` is the real handle:
+### `GET /inbox?cursor=&pending=`
+
+One page of the chats, the newest first, in one request to Instagram. `cursor` and
+`next_cursor` work as in `/history`. `pending=true` lists the message requests, which are not
+in the inbox.
 
 ```json
-{"thread_id": "340282366841700000000000000000000000001", "thread_title": "Alex M",
-  "users": [{"user_id": "2000", "username": "alex.m", "full_name": "Alex M"}],
-  "is_group": false, "is_muted": false, "unread": false,
-  "last_activity_at": "2026-11-14T18:00:00+01:00"}
+{"threads": [
+    {"thread_id": "340282366841700000000000000000000000001", "thread_title": "Alex M",
+      "users": [{"user_id": "2000", "username": "alex.m", "full_name": "Alex M"}],
+      "is_group": false, "is_muted": false, "unread": false,
+      "last_activity_at": "2026-11-14T18:00:00+01:00"}],
+  "cursor": null, "next_cursor": "QVFBb0..."}
 ```
+
+- `users` leaves out the account itself. Here `username` is the real handle.
+- Somebody who looks for what is new since a time should not stop at the first older chat:
+  Instagram can put pinned chats first. Stop after a page with nothing new on it.
+- A chat that gets a message while the pages are read moves to the top, so it can be missed
+  on them. Its event tells.
+- A rate limit is passed on at once as 429 `limited`.
+
+`GET /threads?amount=` and `GET /pending` give the same rows without a cursor. `/threads` asks
+Instagram once per 20 chats or so, `amount=0` for all of them. `GET /thread` has the fields of
+a row too, beside the messages.
 
 Events carry only the `thread_id`: look the chat up to learn whether it is a group and who is
 in it.
+
+## Reactions, read receipts, unsending
+
+| Route | Body |
+|---|---|
+| `POST /react` | `{"thread_id", "message_id", "emoji", "remove": true}`, the last one optional |
+| `POST /mark_read` | `{"thread_id", "message_id"}`, up to and with that message |
+| `POST /unsend` | `{"thread_id", "message_id"}`, a message of the account's own |
+
+Each answers `{"success": true}`. When Instagram says no, the answer is `"success": false`
+with `error` and the `code` `refused`, still with status 200. A missing field is 400
+`bad_request`; every other failure comes with status 500 and its `code`. `/react` and `/mark_read` wait and try again when Instagram is
+limiting the account, which can take over half a minute.
 
 ## Media
 
@@ -215,7 +244,8 @@ as the MP4 files Instagram stores, sometimes typed `video/mp4`; the message says
 
 `GET /events` is a stream of server-sent events. Each `data` line is one JSON object with a
 `type`: `message`, `reaction`, `read`, `typing`, `unsent` or `thread`. The first frame is
-`hello`. A client that sends `Last-Event-ID` gets what it missed first, and `"gap": true`
+`hello`. All but `thread` carry `is_from_me`: whether the account itself did it, on the phone
+or through this API, or `null` when Instagram doesn't say. A client that sends `Last-Event-ID` gets what it missed first, and `"gap": true`
 in `hello` says that not everything could be replayed. Fields may be added at any time.
 
 ### `message`
@@ -226,11 +256,11 @@ in `hello` says that not everything could be replayed. Fields may be added at an
   "item_type": "text", "timestamp": 1770000000000000, "edited": false,
   "link_url": null, "link_title": null, "share": null, "media_path": null,
   "transcript": null, "media_error": null, "view_mode": null, "quoted_message_id": null,
-  "idempotency_key": "4b1c", "sent_by": "crm"}
+  "idempotency_key": "4b1c", "sent_by": "crm", "is_from_me": true}
 ```
 
-`timestamp` is in microseconds. `quoted_message_id` is the message this one replies to. Messages of the account itself arrive too, from the phone
-and from this API alike. `idempotency_key` and `sent_by` are set on those sent through this
+`timestamp` is in microseconds since 1970. `quoted_message_id` is the message this one replies
+to. Messages of the account itself arrive too, from the phone and from this API alike. `idempotency_key` and `sent_by` are set on those sent through this
 API with the headers above and `null` on all others, so an own message with neither was
 written on the phone, or by a client that sends no headers. An edit (`"edited": true`)
 carries no marks.
@@ -240,7 +270,7 @@ carries no marks.
 ```json
 {"type": "reaction", "thread_id": "340282366841700000000000000000000000001",
   "item_id": "30000000000000000000000000000000001", "user_id": "2000",
-  "reaction_type": "emojis", "emoji": "🔥", "action": "added"}
+  "reaction_type": "emojis", "emoji": "🔥", "action": "added", "is_from_me": false}
 ```
 
 `action` is `added`, `removed`, or `unknown` when Instagram's event doesn't say. Everybody has
@@ -250,11 +280,12 @@ one reaction per message, so an `added` replaces the one before. `emoji` is `nul
 ### The others
 
 ```json
-{"type": "read", "thread_id": "...", "user_id": "2000", "item_id": "...", "timestamp": 1770000000000000}
-{"type": "typing", "thread_id": "...", "user_id": "2000", "activity_status": 1, "ttl": 12000}
-{"type": "unsent", "thread_id": "...", "item_id": "...", "user_id": "2000"}
+{"type": "read", "thread_id": "...", "user_id": "2000", "item_id": "...", "timestamp": 1770000000000000, "is_from_me": false}
+{"type": "typing", "thread_id": "...", "user_id": "2000", "activity_status": 1, "ttl": 12000, "is_from_me": false}
+{"type": "unsent", "thread_id": "...", "item_id": "...", "user_id": "0", "is_from_me": null}
 {"type": "thread", "thread_id": "...", "op": "replace", "path": "/direct_v2/..."}
 ```
 
-A `read` with the account's own `user_id` (`self_user_id` in `GET /health`) means the chat was
-read on the phone or through `/mark_read`.
+A `read` with `is_from_me` means the chat was read on the phone or through `/mark_read`.
+Instagram often doesn't say who unsent a message: then `user_id` is `"0"` and `is_from_me`
+`null`. Only its sender can unsend a message, so go by `item_id`.

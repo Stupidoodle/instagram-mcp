@@ -34,7 +34,14 @@ async def client() -> AsyncIterator[httpx2.AsyncClient]:
     """The bridge app over ASGI (no lifespan: no login, no MQTT) with a mocked gateway."""
     gateway = MagicMock()
     gateway.client.get_thread.return_value = SimpleNamespace(
-        thread_id=THREAD, thread_title="t", users=[], is_group=False, messages=[]
+        thread_id=THREAD,
+        thread_title="t",
+        users=[],
+        is_group=False,
+        is_muted=False,
+        unread=False,
+        last_activity_at=None,
+        messages=[],
     )
     gateway.client.get_pending_threads.return_value = []
     with patch.object(bridge, "gateway", gateway):
