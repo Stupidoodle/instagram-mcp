@@ -291,6 +291,7 @@ def _parse_message(
     visual = value.get("visual_media")
     view_mode = visual.get("view_mode") if isinstance(visual, dict) else None
     link_url, link_title = None, None
+    client_context = value.get("client_context")
     link = value.get("link")
     if isinstance(link, dict):
         # A link message keeps everything under `link`: what was typed, and the
@@ -300,6 +301,7 @@ def _parse_message(
         if context.get("link_url"):
             link_url = unwrap_link(str(context["link_url"]))
         link_title = context.get("link_title") or None
+        client_context = client_context or link.get("client_context")
 
     return MessageEvent(
         thread_id=thread_id,
@@ -313,6 +315,7 @@ def _parse_message(
         link_title=link_title,
         share=share_from_item(value),
         view_mode=view_mode,
+        client_context=str(client_context) if client_context else None,
     )
 
 

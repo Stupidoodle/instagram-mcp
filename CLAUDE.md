@@ -50,6 +50,11 @@ src/instagram_mcp/
 ├── channel.py          # Claude Code channel: aliases, event push, idle nudges
 ├── client.py           # Instagram client wrapper
 ├── config.py           # Configuration management
+├── bridge.py           # HTTP bridge: the one login, event stream, routes (docs/bridge-api.md)
+├── errors.py           # Error answers with a stable code
+├── marked_sends.py     # Idempotency-Key and X-Sent-By: at most once, recognised on the stream
+├── send_token.py       # Chooses the client_context a message is sent under
+├── send_log.py         # The marked sends of the last day (SQLite, no text)
 ├── mqtt/               # MQTToT realtime: connection, parser, manager (listener + watchdog)
 ├── tools/
 │   ├── __init__.py
@@ -59,6 +64,7 @@ src/instagram_mcp/
 │   └── media.py        # Sharing tools
 └── models/
     ├── __init__.py
+    ├── api.py          # What the HTTP routes take and answer
     └── schemas.py      # Pydantic models
 ```
 

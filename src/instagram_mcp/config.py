@@ -88,6 +88,10 @@ class Settings(BaseSettings):
         default=Path("seen.db"),
         description="SQLite log of live read receipts, for per-message read times",
     )
+    instagram_state_db: Path = Field(
+        default=Path("bridge.db"),
+        description="SQLite file with the keys of the last day's sends (no message text)",
+    )
     instagram_ephemeral_dir: Path = Field(
         default=Path(tempfile.gettempdir()) / "instagram-ephemeral",
         description="Owner-only temporary folder for view-once and replayable photos",

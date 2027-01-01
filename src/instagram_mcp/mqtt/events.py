@@ -38,6 +38,9 @@ class MessageEvent(Event):
     media_error: str | None = None  # why the download or transcription failed
     view_mode: str | None = None  # disappearing photos: "once", "replayable" or "permanent"
     backfilled: bool = False  # filled in from history after the session missed it
+    client_context: str | None = None  # the token its sender made up (send_token.py)
+    idempotency_key: str | None = None  # of the bridge's own send it came from
+    sent_by: str | None = None  # who asked the bridge for that send
 
 
 @dataclass(frozen=True)

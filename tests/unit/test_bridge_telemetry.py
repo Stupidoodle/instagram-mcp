@@ -543,7 +543,9 @@ class TestNoTextLeaves:
             await _platform_send("text", 4, leaky, reply_thread=THREAD)
         # HTTP: the thread in a body and in a query string.
         gateway = MagicMock()
-        gateway.client.reply_to_thread.return_value = SimpleNamespace(message_id="m2")
+        gateway.client.reply_to_thread.return_value = SimpleNamespace(
+            message_id="m2", thread_id=THREAD, timestamp=None, client_context=None
+        )
         gateway.client.get_messages.return_value = []
         with patch.object(bridge, "gateway", gateway):
             transport = httpx2.ASGITransport(app=bridge.build_app(), raise_app_exceptions=False)

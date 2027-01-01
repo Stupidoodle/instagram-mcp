@@ -85,6 +85,7 @@ class DirectMessage(BaseModel):
         content: Message content.
         timestamp: When the message was sent.
         is_sent_by_viewer: Whether the authenticated user sent this message.
+        client_context: The token its sender made up for it.
     """
 
     message_id: str = Field(..., description="Unique message ID")
@@ -98,6 +99,7 @@ class DirectMessage(BaseModel):
         description="Minutes since recipient saw this message (null if not seen yet)",
     )
     reactions: list[Reaction] = Field(default_factory=list, description="Reactions on it")
+    client_context: str | None = Field(default=None, description="Token it was sent under")
 
 
 class DirectThread(BaseModel):

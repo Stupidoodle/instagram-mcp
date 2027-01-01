@@ -3,7 +3,8 @@
 A persona should never answer a photo or voice note it hasn't seen or heard, so the
 event for inbound media is held until the file is on disk and, for voice, the
 transcript is back. A shared reel or post, from either side, is held until its
-caption and cover are in. Events are delivered in per-chat order; a slow download
+caption and cover are in. A message of our own gets the marks of the send it came from
+(``marked_sends``). Events are delivered in per-chat order; a slow download
 only holds up its own chat. An event's span, when it has one, stays current until the
 event went out, so the download and the transcription are its children.
 """
@@ -57,9 +58,11 @@ class InboundMedia:
         transcribe: Callable[[Path], Awaitable[str]],
         describe_share: Callable[[MessageEvent], MessageEvent],
         deliver: Callable[[Event], None],
+        mark_own: Callable[[MessageEvent], Awaitable[MessageEvent]] | None = None,
         timeout: float = 150.0,
     ) -> None:
         self.self_user_id = self_user_id
+        self._mark_own = mark_own
         self._download = download
         self._transcribe = transcribe
         self._describe_share = describe_share
@@ -107,6 +110,8 @@ class InboundMedia:
             with current:
                 if previous is not None:
                     await asyncio.gather(previous, return_exceptions=True)
+                if isinstance(event, MessageEvent) and str(event.user_id) == self.self_user_id:
+                    event = await self._marked(event)
                 if self._needs_media(event):
                     assert isinstance(event, MessageEvent)
                     event = await self._timed(self._enrich, event)
@@ -141,6 +146,16 @@ class InboundMedia:
             and event.item_type in MEDIA_ITEM_TYPES
             and str(event.user_id) != self.self_user_id
         )
+
+    async def _marked(self, event: MessageEvent) -> MessageEvent:
+        """An own message with the marks of the send it came from; unmarked when that fails."""
+        if self._mark_own is None:
+            return event
+        try:
+            return await self._mark_own(event)
+        except Exception as exc:
+            logger.warning("Could not mark an own message", extra=_failure(event, exc))
+            return event
 
     async def _share(self, event: MessageEvent) -> MessageEvent:
         try:

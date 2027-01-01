@@ -25,7 +25,7 @@ from instagrapi.exceptions import (
     TwoFactorRequired,
 )
 
-from instagram_mcp import instagrapi_patches
+from instagram_mcp import instagrapi_patches, send_token
 from instagram_mcp.links import unwrap_link
 from instagram_mcp.models.schemas import (
     DirectMessage,
@@ -146,6 +146,15 @@ def _message_content(msg: IGDirectMessage) -> MessageContent:
     )
 
 
+def _client_context(msg: IGDirectMessage) -> str | None:
+    """The token a message was sent under, when it carries one (a link keeps its own)."""
+    link = getattr(msg, "link", None)
+    for token in (getattr(msg, "client_context", None), getattr(link, "client_context", None)):
+        if isinstance(token, str) and token:
+            return token
+    return None
+
+
 def _convert_message(
     msg: IGDirectMessage,
     thread_id: str,
@@ -215,6 +224,7 @@ def _convert_message(
 
     return DirectMessage(
         message_id=str(msg.id),
+        client_context=_client_context(msg),
         thread_id=thread_id,
         sender=sender,
         content=content,
@@ -332,6 +342,7 @@ class InstagramClient:
         # Without this, HTTP calls can block forever if Instagram stalls
         # the connection (silent rate limit after rapid-fire calls).
         self._patch_request_timeout(30)
+        send_token.install(self.client)
         self._apply_app_version()
         self.PERMANENT_MEDIA = True
 
@@ -770,6 +781,23 @@ class InstagramClient:
             "snapshot_at_ms": int(result.get("snapshot_at_ms", 0)),
             "app_version": self.client.device_settings.get("app_version", self._app_version),
         }
+
+    def new_send_token(self) -> str:
+        """A token to send a message under, in the form instagrapi draws them."""
+        return str(self.client.generate_mutation_token())
+
+    def find_sent(self, thread_id: str, token: str) -> DirectMessage | None:
+        """The message sent under a token, if it is among the newest of its thread.
+
+        Args:
+            thread_id: ID of the thread.
+            token: The token (client_context) it was sent under.
+
+        Returns:
+            DirectMessage: The message, or None when it isn't there.
+        """
+        found = (m for m in self.get_messages(thread_id) if m.client_context == token)
+        return next(found, None)
 
     def delete_message(self, thread_id: str, message_id: str) -> bool:
         """Delete a message from a thread.

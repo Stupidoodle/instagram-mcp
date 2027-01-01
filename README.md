@@ -133,8 +133,15 @@ Now Claude can decide: engage with their "wait" or finish the thought.
 | `INSTAGRAM_TZ` | host zone | Time zone for the idle event's clock |
 | `INSTAGRAM_MEDIA_DIR` | `media` | Where `download_attachment` saves files |
 | `INSTAGRAM_SEEN_DB` | `seen.db` | Live read receipts, so history knows when each message was seen (`GET /seen`) |
+| `INSTAGRAM_STATE_DB` | `bridge.db` | Keys and senders of the last day's sends (no message text) |
 | `INSTAGRAM_EPHEMERAL_DIR` | `$TMPDIR/instagram-ephemeral` | Owner-only folder for view-once and replayable photos |
 | `INSTAGRAM_EPHEMERAL_TTL_MINUTES` | `15` | View-once downloads are deleted this long after download |
+
+### HTTP API
+
+`instagram-bridge` owns the one Instagram login and serves it over HTTP, so several
+programs can share it. The routes and events, and how to send a message at most once, are
+in [docs/bridge-api.md](docs/bridge-api.md).
 
 ### Telemetry
 

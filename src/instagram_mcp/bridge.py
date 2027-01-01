@@ -50,9 +50,12 @@ from instagram_mcp.client import (
 )
 from instagram_mcp.config import get_settings, setup_logging
 from instagram_mcp.ephemeral import sweep
+from instagram_mcp.errors import NO_ANSWER, ApiError, crashed, refused
 from instagram_mcp.event_log import EventLog
 from instagram_mcp.http_telemetry import HttpServerTelemetry
+from instagram_mcp.marked_sends import MarkedSends, mark_from_headers
 from instagram_mcp.media import InboundMedia
+from instagram_mcp.models.api import SentAnswer
 from instagram_mcp.mqtt.events import (
     Event,
     MessageEvent,
@@ -64,6 +67,7 @@ from instagram_mcp.mqtt.events import (
 )
 from instagram_mcp.mqtt.manager import MQTTManager
 from instagram_mcp.seen_log import SeenLog
+from instagram_mcp.send_log import SendLog, SentMessage
 from instagram_mcp.telemetry import (
     BRIDGE,
     bridge_identity,
@@ -79,7 +83,10 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from opentelemetry.trace import Span
+    from pydantic import BaseModel
     from starlette.requests import Request
+
+    from instagram_mcp.models.schemas import DirectMessage
 
 logger = logging.getLogger("instagram_mcp.bridge")
 
@@ -115,6 +122,8 @@ def event_to_dict(event: Event) -> dict[str, Any] | None:  # noqa: PLR0911
             "transcript": event.transcript,
             "media_error": event.media_error,
             "view_mode": event.view_mode,
+            "idempotency_key": event.idempotency_key,
+            "sent_by": event.sent_by,
         }
     if isinstance(event, ReactionEvent):
         return {
@@ -169,6 +178,9 @@ class Gateway:
         self._media: InboundMedia | None = None
         self._sweeper: asyncio.Task[None] | None = None
         self.seen_log: SeenLog | None = None
+        self.sends = MarkedSends(
+            SendLog(self.settings.instagram_state_db), new_token=self.client.new_send_token
+        )
         self.events = EventLog(self.settings.instagram_replay_events)
 
     # ── lifecycle ──────────────────────────────────────────────────────────
@@ -190,6 +202,7 @@ class Gateway:
             transcribe=self._transcribe,
             describe_share=self._describe_share,
             deliver=self._deliver,
+            mark_own=self.sends.mark_event,
         )
         self._sweeper = self._loop.create_task(self._sweep_ephemeral())
         self.seen_log = SeenLog(self.settings.instagram_seen_db)
@@ -233,6 +246,7 @@ class Gateway:
             self.mqtt.disconnect()
         if self.seen_log is not None:
             self.seen_log.close()
+        self.sends.close()
 
     # ── event fan-out (called on the MQTT reader thread) ───────────────────
 
@@ -554,6 +568,43 @@ def _file_size(path: str) -> int | None:
         return None
 
 
+def _sent(message: DirectMessage | None) -> SentMessage | None:
+    """What a send gave back, or None when Instagram didn't confirm it."""
+    if message is None:
+        return None
+    return SentMessage(
+        message.message_id, message.thread_id or None, message.timestamp, message.client_context
+    )
+
+
+async def _send_to_thread(
+    request: Request, thread_id: str, call: Callable[[], Awaitable[SentMessage | None]]
+) -> SentMessage | None:
+    """Run a send into a chat; with an Idempotency-Key or X-Sent-By as a marked one."""
+    mark = mark_from_headers(request.headers)
+    if mark is None:
+        return await call()
+    g = gw()
+
+    async def find(token: str) -> SentMessage | None:
+        return _sent(await run_in_threadpool(g.client.find_sent, thread_id, token))
+
+    return await g.sends.send(mark, call, find, thread_id=thread_id)
+
+
+def _sent_answer(sent: SentMessage | None) -> JSONResponse:
+    """The answer to a send; an unconfirmed one is an error."""
+    if sent is None:
+        raise ApiError(NO_ANSWER.status, NO_ANSWER.code, "not confirmed")
+    at = sent.sent_at.astimezone() if sent.sent_at else None
+    return _model(SentAnswer(message_id=sent.message_id, timestamp=at))
+
+
+def _model(answer: BaseModel) -> JSONResponse:
+    """A Pydantic model as the response."""
+    return JSONResponse(answer.model_dump(mode="json"))
+
+
 def _err(message: str, code: int = 400) -> JSONResponse:
     """A {success: false, error} response with the given status code."""
     return JSONResponse({"success": False, "error": message}, status_code=code)
@@ -586,19 +637,17 @@ async def send(request: Request) -> JSONResponse:
     body = await _json(request)
     thread_id, text = body.get("thread_id"), body.get("text", "")
     if not thread_id or not text:
-        return _err("thread_id and text required")
+        raise ApiError(400, "bad_request", "thread_id and text required")
     size = len(str(text).encode())
-    msg = await _platform_send(
-        "text",
-        size,
-        gw().client.reply_to_thread,
-        thread_id=thread_id,
-        text=text,
-        reply_thread=thread_id,
-    )
-    if msg is None:
-        return _err("not confirmed", 502)
-    return JSONResponse({"success": True, "message_id": msg.message_id})
+
+    async def call() -> SentMessage | None:
+        reply = gw().client.reply_to_thread
+        message = await _platform_send(
+            "text", size, reply, thread_id=thread_id, text=text, reply_thread=thread_id
+        )
+        return _sent(message)
+
+    return _sent_answer(await _send_to_thread(request, thread_id, call))
 
 
 async def send_media(request: Request) -> JSONResponse:
@@ -608,24 +657,32 @@ async def send_media(request: Request) -> JSONResponse:
     body = await _json(request)
     thread_id, path, kind = body.get("thread_id"), body.get("path"), body.get("kind", "photo")
     if not thread_id or not path:
-        return _err("thread_id and path required")
+        raise ApiError(400, "bad_request", "thread_id and path required")
     view_mode = body.get("view_mode")
+    if view_mode and view_mode not in ("once", "replayable"):
+        raise ApiError(400, "bad_request", "view_mode must be 'once' or 'replayable'")
     media, size = ("video" if kind == "video" else "image"), _file_size(path)
-    if view_mode:  # a disappearing photo/video
-        if view_mode not in ("once", "replayable"):
-            return _err("view_mode must be 'once' or 'replayable'")
-        send_call = gw().client.send_disappearing
+    client = gw().client
+
+    async def call() -> SentMessage | None:
+        fn = client.send_video if kind == "video" else client.send_photo
+        message = await _platform_send(
+            media, size, fn, path=Path(path), thread_ids=[thread_id], reply_thread=thread_id
+        )
+        return _sent(message)
+
+    async def call_disappearing() -> SentMessage | None:
+        send_call = client.send_disappearing
         item_id = await _platform_send(
             media, size, send_call, Path(path), thread_id, view_mode, reply_thread=thread_id
         )
-        return JSONResponse({"success": True, "message_id": item_id})
-    fn = gw().client.send_video if kind == "video" else gw().client.send_photo
-    msg = await _platform_send(
-        media, size, fn, path=Path(path), thread_ids=[thread_id], reply_thread=thread_id
-    )
-    if msg is None:
-        return _err("not confirmed", 502)
-    return JSONResponse({"success": True, "message_id": msg.message_id})
+        return SentMessage(item_id, thread_id) if item_id else None
+
+    if not view_mode:
+        return _sent_answer(await _send_to_thread(request, thread_id, call))
+    sent = await _send_to_thread(request, thread_id, call_disappearing)
+    # Instagram took it even when its answer names no message: the event brings the id.
+    return _sent_answer(sent) if sent else _model(SentAnswer(message_id=None))
 
 
 async def send_voice(request: Request) -> JSONResponse:
@@ -635,18 +692,16 @@ async def send_voice(request: Request) -> JSONResponse:
     body = await _json(request)
     thread_id, path = body.get("thread_id"), body.get("path")
     if not thread_id or not path:
-        return _err("thread_id and path required")
-    msg = await _platform_send(
-        "audio",
-        _file_size(path),
-        gw().client.send_voice,
-        Path(path),
-        thread_id,
-        reply_thread=thread_id,
-    )
-    if msg is None:
-        return _err("not confirmed", 502)
-    return JSONResponse({"success": True, "message_id": msg.message_id})
+        raise ApiError(400, "bad_request", "thread_id and path required")
+
+    async def call() -> SentMessage | None:
+        voice, size = gw().client.send_voice, _file_size(path)
+        message = await _platform_send(
+            "audio", size, voice, Path(path), thread_id, reply_thread=thread_id
+        )
+        return _sent(message)
+
+    return _sent_answer(await _send_to_thread(request, thread_id, call))
 
 
 async def react(request: Request) -> JSONResponse:
@@ -946,7 +1001,12 @@ def build_app() -> Starlette:
     # The SSE stream is left out of the request spans and durations: it lasts as long
     # as its client (dm.bridge.sse.clients counts those).
     telemetry = Middleware(HttpServerTelemetry, exclude={"/events"})
-    return Starlette(routes=routes, lifespan=lifespan, middleware=[telemetry])
+    return Starlette(
+        routes=routes,
+        lifespan=lifespan,
+        middleware=[telemetry],
+        exception_handlers={ApiError: refused, Exception: crashed},
+    )
 
 
 class BridgeServer(uvicorn.Server):

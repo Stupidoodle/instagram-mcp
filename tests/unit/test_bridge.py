@@ -49,6 +49,8 @@ class TestEventToDict:
             "transcript": None,
             "media_error": None,
             "view_mode": None,
+            "idempotency_key": None,
+            "sent_by": None,
         }
 
     def test_message_with_a_share(self) -> None:

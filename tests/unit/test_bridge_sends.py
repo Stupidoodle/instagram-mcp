@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, patch
@@ -21,7 +22,12 @@ if TYPE_CHECKING:
 
 THREAD = "340282366841700000000000000000000000001"
 PARENT = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
-SENT = SimpleNamespace(message_id="m1")
+SENT = SimpleNamespace(
+    message_id="m1",
+    thread_id=THREAD,
+    timestamp=datetime(2026, 11, 14, 17, 0, tzinfo=UTC),
+    client_context=None,
+)
 
 
 @pytest.fixture
@@ -54,7 +60,9 @@ async def test_a_text_send(http: httpx2.AsyncClient, telemetry: Telemetry) -> No
     before = _duration(telemetry, "text", "ok")
     body = {"thread_id": THREAD, "text": "hallo zäme"}
     resp = await http.post("/send", json=body, headers={"traceparent": PARENT})
-    assert resp.json() == {"success": True, "message_id": "m1"}
+    answer = resp.json()
+    assert datetime.fromisoformat(answer.pop("timestamp")) == SENT.timestamp
+    assert answer == {"success": True, "message_id": "m1"}
     (send,) = telemetry.named("instagram.send")
     (server,) = telemetry.named("POST /send")
     assert send.kind is SpanKind.CLIENT
@@ -78,6 +86,7 @@ async def test_an_unconfirmed_send_is_an_error(
     before = _duration(telemetry, "text", "error")
     resp = await http.post("/send", json={"thread_id": THREAD, "text": "x"})
     assert resp.status_code == 502
+    assert resp.json() == {"success": False, "error": "not confirmed", "code": "no_answer"}
     (send,) = telemetry.named("instagram.send")
     assert send.status.status_code is StatusCode.ERROR
     assert (send.attributes or {})["error.type"] == "not_confirmed"
@@ -91,6 +100,8 @@ async def test_a_crashed_send_is_an_error_without_its_message(
     before = _duration(telemetry, "text", "error")
     resp = await http.post("/send", json={"thread_id": THREAD, "text": "x"})
     assert resp.status_code == 500
+    assert resp.json()["code"] == "no_answer"
+    assert THREAD not in resp.text
     (send,) = telemetry.named("instagram.send")
     assert dict(send.attributes or {})["error.type"] == "RuntimeError"
     assert send.status.description is None and send.events == ()
