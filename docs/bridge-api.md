@@ -26,8 +26,8 @@ some errors without a `code`.
 | `signed_out` | 503 | Instagram wants this account to sign in again | no |
 | `not_allowed` | 403 | Instagram does not let this account write to them | no |
 | `not_found` | 404 | No such message, chat or account | no |
-| `too_large` | 413 | An upload of more than 25 MiB | no |
-| `unsupported_media` | 415 | The file can't be sent or converted | no |
+| `too_large` | 413 | A body of more than 25 MiB | no |
+| `unsupported_media` | 415 | The file is broken, or can't be sent or converted | no |
 | `no_media` | 422 | The message has no file, or Instagram doesn't give it any more | |
 | `download_failed` | 502 | Instagram's file server didn't hand the file over | |
 | `refused` | 502 | Instagram said no for another reason | no |
@@ -35,6 +35,10 @@ some errors without a `code`.
 
 `/send`, `/send_media` and `/send_voice` keep status 500 for an exception behind them, as
 before; the `code` is the same. An upload to them answers with the status above.
+
+`thread_id`, `message_id`, `quoted_message_id` and `user_id` are numbers, sent as text (a JSON
+number of this size loses digits in many languages). Anything else in their place is 400, and
+so is an `amount` that is no number.
 
 ## Sending
 
@@ -71,8 +75,10 @@ Content-Type: image/jpeg
 | `POST /send_media` | `image/jpeg`, `image/png`, `image/webp`, `video/mp4` (H.264) | `thread_id`, `view_mode` (optional) |
 | `POST /send_voice` | any `audio/*` that ffmpeg reads; always converted to what Instagram takes | `thread_id` |
 
-At most 25 MiB. Other types are 415 `unsupported_media`; HEIC photos and `.mov` videos from
-an iPhone have to be converted first. The file lies in an owner-only temporary folder while
+At most 25 MiB. Other types are 415 `unsupported_media`, and so is a photo that can't be
+opened to its end; HEIC photos and `.mov` videos from an iPhone have to be converted first.
+Without a `Content-Type`, or with the one of JSON, a form or plain text, the body is read as
+JSON. The file lies in an owner-only temporary folder while
 it is being sent and is deleted right after. The answer, the headers and everything else
 are the same as with a path.
 
@@ -229,8 +235,9 @@ in it.
 
 Each answers `{"success": true}`. When Instagram says no, the answer is `"success": false`
 with `error` and the `code` `refused`, still with status 200. A missing field is 400
-`bad_request`; every other failure comes with status 500 and its `code`. `/react` and `/mark_read` wait and try again when Instagram is
-limiting the account, which can take over half a minute.
+`bad_request`; every other failure comes with status 500 and its `code`. `/react` and
+`/mark_read` wait and try again when Instagram is limiting the account, which can take over
+half a minute.
 
 ## Media
 

@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import httpx2
 import pytest
 from instagrapi.exceptions import (
+    CaptchaChallengeRequired,
     ChallengeRequired,
     ClientConnectionError,
     ClientError,
@@ -17,6 +18,7 @@ from instagrapi.exceptions import (
     UnknownError,
     UserNotFound,
 )
+from PIL import UnidentifiedImageError
 
 from instagram_mcp.errors import failure_of
 
@@ -32,6 +34,8 @@ def _http(status: int) -> SimpleNamespace:
         (ClientError("x", response=_http(467)), "limited"),
         (ChallengeRequired("x"), "signed_out"),
         (LoginRequired("x"), "signed_out"),
+        (CaptchaChallengeRequired(), "signed_out"),
+        (UnidentifiedImageError("x"), "unsupported_media"),
         (DirectMessageRequestsDisabled("x"), "not_allowed"),
         (UserNotFound("x"), "not_found"),
         (UnknownError("x"), "refused"),

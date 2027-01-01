@@ -33,10 +33,14 @@ CDN = {
 }
 
 
-def _jpeg() -> bytes:
+def _photo(kind: str) -> bytes:
     out = io.BytesIO()
-    Image.new("RGB", (400, 400), (10, 20, 30)).save(out, "JPEG")
+    Image.effect_noise((400, 400), 50).convert("RGB").save(out, kind)
     return out.getvalue()
+
+
+def _jpeg() -> bytes:
+    return _photo("JPEG")
 
 
 def _cdn(content: bytes = b"jpeg", status: int = 200) -> Any:
@@ -206,8 +210,8 @@ class TestUploads:
     @pytest.mark.parametrize(
         ("content", "content_type", "method"),
         [
-            (b"\x89PNG\r\n", "image/png", "send_photo"),
-            (b"RIFF\0\0\0\0WEBPVP8 ", "image/webp; x=y", "send_photo"),
+            (_photo("PNG"), "image/png", "send_photo"),
+            (_photo("WEBP"), "image/webp; x=y", "send_photo"),
             (b"\0\0\0\x18ftypmp42", "video/mp4", "send_video"),
         ],
     )
@@ -255,6 +259,12 @@ class TestUploads:
             ("/send_media", b"GIF89a", "image/gif", (415, "unsupported_media")),
             ("/send_media", b"<html>", "image/jpeg", (415, "unsupported_media")),
             ("/send_media", b"a recording", "audio/ogg", (415, "unsupported_media")),
+            ("/send_media", b"%PDF" * 100, "application/pdf", (415, "unsupported_media")),
+            ("/send_media", b"x" * 100, "application/octet-stream", (415, "unsupported_media")),
+            ("/send_media", b"x" * 100, "", (413, "too_large")),
+            ("/send_voice", b"x" * 100, "application/octet-stream", (415, "unsupported_media")),
+            ("/send", b"x" * 100, "application/json", (413, "too_large")),
+            ("/first_message", b"x" * 100, "application/json", (413, "too_large")),
             ("/send_media", b"\xff\xd8\xff" + b"x" * 100, "image/jpeg", (413, "too_large")),
             ("/send_voice", _jpeg(), "image/jpeg", (415, "unsupported_media")),
             ("/send_voice", b"x" * 100, "audio/ogg", (413, "too_large")),
@@ -272,6 +282,21 @@ class TestUploads:
         monkeypatch.setattr(uploads, "MAX_BYTES", 99)
         answer = await _upload(app, path, content, content_type)
         assert (answer.status_code, answer.json()["code"]) == expected
+        assert app.instagram.requests == []
+
+    @pytest.mark.parametrize(
+        ("photo", "content_type"),
+        [
+            (_jpeg()[:2000], "image/jpeg"),  # cut off on the way
+            (b"\x89PNG\r\n\x1a\n" + b"x" * 500, "image/png"),
+            (b"RIFF\0\0\0\0WEBPVP8 ", "image/webp"),
+        ],
+    )
+    async def test_a_broken_photo_never_leaves(
+        self, app: Bridge, photo: bytes, content_type: str
+    ) -> None:
+        answer = await _upload(app, "/send_media", photo, content_type)
+        assert (answer.status_code, answer.json()["code"]) == (415, "unsupported_media")
         assert app.instagram.requests == []
 
     async def test_a_body_without_a_length_is_cut_off_too(

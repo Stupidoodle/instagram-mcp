@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from instagrapi.exceptions import (
     AccountSuspended,
+    CaptchaChallengeRequired,
     ChallengeError,
     ClientConnectionError,
     ClientError,
@@ -34,6 +35,7 @@ from instagrapi.exceptions import (
     RateLimitError,
     SentryBlock,
 )
+from PIL import UnidentifiedImageError
 from starlette.responses import JSONResponse
 
 from instagram_mcp.client import DownloadError, MessageNotFoundError, NoMediaError
@@ -92,6 +94,7 @@ _KNOWN: tuple[tuple[tuple[type[Exception], ...], Failure], ...] = (
     (
         (
             AccountSuspended,
+            CaptchaChallengeRequired,
             ChallengeError,
             ClientLoginRequired,
             ClientUnauthorizedError,
@@ -108,7 +111,7 @@ _KNOWN: tuple[tuple[tuple[type[Exception], ...], Failure], ...] = (
     ((NoMediaError,), Failure(422, "no_media", "this message has no file, or no longer")),
     ((DownloadError,), Failure(502, "download_failed", "Instagram did not hand over the file")),
     (
-        (CalledProcessError, FFmpegError),
+        (CalledProcessError, FFmpegError, UnidentifiedImageError),
         Failure(415, "unsupported_media", "the file could not be converted"),
     ),
 )

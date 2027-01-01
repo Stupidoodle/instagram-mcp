@@ -54,7 +54,7 @@ src/instagram_mcp/
 ├── bridge.py           # HTTP bridge: the one login, event stream, routes (docs/bridge-api.md)
 ├── history.py          # A chat's messages page by page, with a cursor
 ├── media_files.py      # Finds the stored file of a message, by ids only
-├── uploads.py          # A file sent as the request's body
+├── uploads.py          # A request's body: its size limit, and a file sent as the body
 ├── hourly_limits.py    # Built-in limits on look-ups, first messages and accepted requests
 ├── errors.py           # Error answers with a stable code
 ├── inbox.py            # The chat list, one page at a time

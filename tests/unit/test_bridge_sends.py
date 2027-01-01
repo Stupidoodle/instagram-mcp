@@ -160,7 +160,7 @@ async def test_an_action_instagram_refused(
 @pytest.mark.parametrize(
     ("route", "body", "kind"),
     [
-        ("/react", {"message_id": "i1", "emoji": "🔥"}, "reaction"),
+        ("/react", {"message_id": "1", "emoji": "🔥"}, "reaction"),
         ("/share_media", {"media_id": "123"}, "share"),
         ("/share_profile", {"user_id": "42"}, "share"),
     ],

@@ -1,15 +1,18 @@
-"""A file sent as the request's body, on disk only while it is being passed on."""
+"""What a request carries in its body: JSON, or a file that is on disk while it is passed on."""
 
 from __future__ import annotations
 
 import contextlib
+import io
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
+from PIL import Image
 from starlette.concurrency import run_in_threadpool
 
 from instagram_mcp.errors import ApiError
+from instagram_mcp.video import VIDEO_SUFFIXES
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -17,6 +20,8 @@ if TYPE_CHECKING:
     from starlette.requests import Request
 
 MAX_BYTES = 25 * 1024 * 1024
+# What clients send JSON as: by its name, with curl's default, or without a word.
+_JSON = frozenset({"application/json", "application/x-www-form-urlencoded", "text/plain", ""})
 
 
 class _Format(NamedTuple):
@@ -35,7 +40,7 @@ _VISUAL = {
 
 def is_upload(request: Request) -> bool:
     """Whether the body is the file itself, and not JSON that names a path."""
-    return _type(request).startswith(("image/", "video/", "audio/"))
+    return _type(request) not in _JSON
 
 
 @contextlib.asynccontextmanager
@@ -43,14 +48,16 @@ async def received_visual(request: Request) -> AsyncIterator[Path]:
     """The body as a photo or video file; it is gone when the block ends.
 
     Raises:
-        ApiError: If it is empty, too large, or not what Instagram takes.
+        ApiError: If it is empty, too large, broken, or not what Instagram takes.
     """
     wanted = _VISUAL.get(_type(request))
     if wanted is None:
         raise ApiError(415, "unsupported_media", f"send one of {', '.join(_VISUAL)}")
-    data = await _read(request)
+    data = await _file(request)
     if not data.startswith(wanted.magic, wanted.offset):
         raise ApiError(415, "unsupported_media", f"this is not {_type(request)}")
+    if wanted.suffix not in VIDEO_SUFFIXES:
+        await run_in_threadpool(_look_at, data)
     async with _as_file(data, wanted.suffix) as path:
         yield path
 
@@ -65,7 +72,7 @@ async def received_audio(request: Request) -> AsyncIterator[Path]:
     if not _type(request).startswith("audio/"):
         raise ApiError(415, "unsupported_media", "send audio")
     # No .m4a suffix, whatever it is: that would skip the conversion to what Instagram takes.
-    async with _as_file(await _read(request), ".audio") as path:
+    async with _as_file(await _file(request), ".audio") as path:
         yield path
 
 
@@ -73,7 +80,12 @@ def _type(request: Request) -> str:
     return request.headers.get("content-type", "").partition(";")[0].strip().lower()
 
 
-async def _read(request: Request) -> bytearray:
+async def read_body(request: Request) -> bytearray:
+    """The whole body.
+
+    Raises:
+        ApiError: If it is too large; nothing above the limit is kept in memory.
+    """
     declared = request.headers.get("content-length", "")
     if declared.isdigit() and int(declared) > MAX_BYTES:
         raise _too_large()
@@ -82,9 +94,23 @@ async def _read(request: Request) -> bytearray:
         data += chunk
         if len(data) > MAX_BYTES:
             raise _too_large()
+    return data
+
+
+async def _file(request: Request) -> bytearray:
+    data = await read_body(request)
     if not data:
         raise ApiError(400, "bad_request", "the body is empty")
     return data
+
+
+def _look_at(photo: bytearray) -> None:
+    """Refuse a photo that can't be opened to the end, before anything goes to Instagram."""
+    try:
+        with Image.open(io.BytesIO(photo)) as image:
+            image.load()
+    except Exception as exc:  # Pillow raises all sorts, by format
+        raise ApiError(415, "unsupported_media", "the photo is broken") from exc
 
 
 def _too_large() -> ApiError:

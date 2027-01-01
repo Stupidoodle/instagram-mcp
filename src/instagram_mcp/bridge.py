@@ -39,6 +39,7 @@ from pydantic import ValidationError
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware import Middleware
+from starlette.requests import ClientDisconnect
 from starlette.responses import FileResponse, JSONResponse, StreamingResponse
 from starlette.routing import Route
 
@@ -94,7 +95,7 @@ from instagram_mcp.telemetry import (
     configure_telemetry,
     shutdown_telemetry,
 )
-from instagram_mcp.uploads import is_upload, received_audio, received_visual
+from instagram_mcp.uploads import is_upload, read_body, received_audio, received_visual
 from instagram_mcp.video import VIDEO_SUFFIXES, duration, frame_strip, has_audio, to_m4a
 
 if TYPE_CHECKING:
@@ -560,13 +561,26 @@ async def sse_events(request: Request) -> StreamingResponse:
 # ── HTTP: commands + reads (each delegates to the one instagrapi login) ─────
 
 
+_IDS = ("thread_id", "message_id", "quoted_message_id", "user_id")
+
+
 async def _json(request: Request) -> dict[str, Any]:
-    """Parse the request JSON body, or {} on error."""
+    """The request's JSON object, with its ids checked, or {} when there is none."""
     try:
-        body: dict[str, Any] = await request.json()
-    except Exception:
+        body = json.loads(await read_body(request))
+    except ValueError, RecursionError, ClientDisconnect:
         return {}
-    return body
+    if not isinstance(body, dict):
+        return {}
+    return body | {name: _digits(name, body[name]) for name in _IDS if body.get(name)}
+
+
+def _digits(name: str, value: Any) -> str:
+    """A number from a request as text; ids go into paths, so nothing else will do."""
+    text = str(value)
+    if not (text.isascii() and text.isdigit()):
+        raise ApiError(400, "bad_request", f"{name} must be a number")
+    return text
 
 
 async def _platform_send[T](
@@ -672,7 +686,7 @@ def _failures_answered() -> Iterator[None]:
 async def _body[M: BaseModel](request: Request, model: type[M]) -> M:
     """A request body as its model."""
     try:
-        return model.model_validate_json(await request.body())
+        return model.model_validate_json(await read_body(request))
     except ValidationError as exc:
         fields = sorted({str(error["loc"][0]) for error in exc.errors() if error["loc"]})
         msg = f"missing or wrong: {', '.join(fields) or 'the JSON body'}"
@@ -680,11 +694,16 @@ async def _body[M: BaseModel](request: Request, model: type[M]) -> M:
 
 
 def _id_param(request: Request, name: str) -> str:
-    """An id from the query; it goes into paths, so only digits will do."""
-    value = request.query_params.get(name, "")
-    if not (value.isascii() and value.isdigit()):
+    """An id from the query."""
+    value = request.query_params.get(name)
+    if not value:
         raise ApiError(400, "bad_request", f"{name} required")
-    return value
+    return _digits(name, value)
+
+
+def _amount(request: Request) -> int:
+    """How many a read asks for."""
+    return int(_digits("amount", request.query_params.get("amount") or 20))
 
 
 def _model(answer: BaseModel) -> JSONResponse:
@@ -1017,8 +1036,7 @@ def _thread_json(thread: DirectThread) -> dict[str, Any]:
 
 async def threads(request: Request) -> JSONResponse:
     """List recent DM threads."""
-    amount = int(request.query_params.get("amount", "20"))
-    result = await run_in_threadpool(gw().client.get_threads, amount)
+    result = await run_in_threadpool(gw().client.get_threads, _amount(request))
     return JSONResponse({"threads": [_thread_json(t) for t in result]})
 
 
@@ -1052,10 +1070,7 @@ def _messages_json(messages: Sequence[DirectMessage]) -> list[dict[str, Any]]:
 
 async def messages(request: Request) -> JSONResponse:
     """Get recent messages in a thread."""
-    thread_id = request.query_params.get("thread_id", "")
-    amount = int(request.query_params.get("amount", "20"))
-    if not thread_id:
-        return JSONResponse({"error": "thread_id required"}, status_code=400)
+    thread_id, amount = _id_param(request, "thread_id"), _amount(request)
     result = await run_in_threadpool(gw().client.get_messages, thread_id, amount)
     return JSONResponse({"thread_id": thread_id, "messages": _messages_json(result)})
 
@@ -1080,10 +1095,7 @@ async def history(request: Request) -> JSONResponse:
 
 async def thread(request: Request) -> JSONResponse:
     """Get one thread with its recent messages."""
-    thread_id = request.query_params.get("thread_id", "")
-    amount = int(request.query_params.get("amount", "20"))
-    if not thread_id:
-        return JSONResponse({"error": "thread_id required"}, status_code=400)
+    thread_id, amount = _id_param(request, "thread_id"), _amount(request)
     t = await run_in_threadpool(gw().client.get_thread, thread_id, amount)
     data = _thread_json(t)
     data["messages"] = _messages_json(t.messages)
