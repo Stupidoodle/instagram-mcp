@@ -421,7 +421,7 @@ class Gateway:
         )
 
     async def _sweep_ephemeral(self) -> None:
-        """Delete view-once and replayable downloads once their time is up."""
+        """Delete what lies in the temporary folder once its time is up."""
         ttl = self.settings.instagram_ephemeral_ttl_minutes * 60
         while True:
             try:

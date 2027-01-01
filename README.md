@@ -14,7 +14,7 @@ events. Nothing polls. The channel tools use the same names as the WhatsApp chan
 - `send_file` / `send_audio` - Send a photo or video (optionally view once or allow replay) / a voice message (converted to `.m4a`)
 - `send_typing` / `mark_read` - Typing indicator / "Seen"
 - `react` / `unsend` / `get_message_ids` - React, take back your own messages
-- `download_attachment` - Fetch a photo, video or voice clip (view-once media only to a temporary folder)
+- `download_attachment` - Fetch a photo, video or voice clip (view-once media too; it is kept like the rest)
 - `open_share` / `transcribe_share` - Open a shared reel, post or story (files, a frame preview per video) / hear what is said in it
 - `set_idle` - Tune the idle-nudge cadence per chat
 
@@ -135,8 +135,8 @@ Now Claude can decide: engage with their "wait" or finish the thought.
 | `INSTAGRAM_MEDIA_DIR` | `media` | Where `download_attachment` saves files |
 | `INSTAGRAM_SEEN_DB` | `seen.db` | Live read receipts, so history knows when each message was seen (`GET /seen`) |
 | `INSTAGRAM_STATE_DB` | `bridge.db` | Keys and senders of the last day's sends (no message text), and the count for the hourly limits |
-| `INSTAGRAM_EPHEMERAL_DIR` | `$TMPDIR/instagram-ephemeral` | Owner-only folder for view-once and replayable photos |
-| `INSTAGRAM_EPHEMERAL_TTL_MINUTES` | `15` | View-once downloads are deleted this long after download |
+| `INSTAGRAM_EPHEMERAL_DIR` | `$TMPDIR/instagram-ephemeral` | Owner-only folder for files fetched only for a moment (`GET /media`) |
+| `INSTAGRAM_EPHEMERAL_TTL_MINUTES` | `15` | Files in that folder are deleted this long after download |
 
 ### HTTP API
 

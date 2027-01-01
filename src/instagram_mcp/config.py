@@ -99,12 +99,12 @@ class Settings(BaseSettings):
     )
     instagram_ephemeral_dir: Path = Field(
         default=Path(tempfile.gettempdir()) / "instagram-ephemeral",
-        description="Owner-only temporary folder for view-once and replayable photos",
+        description="Owner-only temporary folder for files fetched only for a moment",
     )
     instagram_ephemeral_ttl_minutes: int = Field(
         default=15,
         ge=1,
-        description="View-once and replayable photos are deleted this long after download",
+        description="Files in the temporary folder are deleted this long after download",
     )
     instagram_transcriber_url: str = Field(
         default="http://127.0.0.1:8090",

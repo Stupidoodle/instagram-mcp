@@ -293,3 +293,9 @@ one reaction per message, so an `added` replaces the one before. `emoji` is `nul
 A `read` with `is_from_me` means the chat was read on the phone or through `/mark_read`.
 Instagram often doesn't say who unsent a message: then `user_id` is `"0"` and `is_from_me`
 `null`. Only its sender can unsend a message, so go by `item_id`.
+
+## Known
+
+- instagrapi crops a photo before it sends it, to between 4:5 (upright) and 1.91:1 (wide):
+  one of 900x1600 goes out as 900x1125. This holds for `/send_media` with a path and with an
+  upload, and for view-once photos. Videos are left as they are.

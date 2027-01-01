@@ -1,4 +1,8 @@
-"""Temporary copies of view-once media: deleted once their time is up."""
+"""The temporary folder: its files are deleted once their time is up.
+
+Files fetched only for a moment go there, and view-once media too if ``PERMANENT_MEDIA``
+in ``client.py`` is switched off.
+"""
 
 from __future__ import annotations
 
