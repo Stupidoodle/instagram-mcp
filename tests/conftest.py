@@ -36,7 +36,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import (  # noqa: E4
     InMemorySpanExporter,
 )
 
-from instagram_mcp import replies  # noqa: E402
+from instagram_mcp import logs, replies  # noqa: E402
 from instagram_mcp.bridge_client import BridgeClient  # noqa: E402
 from instagram_mcp.client import InstagramClient  # noqa: E402
 from instagram_mcp.config import Settings  # noqa: E402
@@ -52,16 +52,16 @@ def _install_telemetry() -> Telemetry:
     Installed when the suite starts, not when first asked, so every test sees the same
     tracer state whatever the order (the bridge adds a traceparent only while tracing).
     """
-    spans, logs = InMemorySpanExporter(), InMemoryLogRecordExporter()
+    spans, log_records = InMemorySpanExporter(), InMemoryLogRecordExporter()
     reader = InMemoryMetricReader()
     tracer_provider = TracerProvider(shutdown_on_exit=False)
     tracer_provider.add_span_processor(SimpleSpanProcessor(spans))
     logger_provider = LoggerProvider(shutdown_on_exit=False)
-    logger_provider.add_log_record_processor(SimpleLogRecordProcessor(logs))
+    logger_provider.add_log_record_processor(SimpleLogRecordProcessor(log_records))
     trace.set_tracer_provider(tracer_provider)
     metrics.set_meter_provider(MeterProvider(metric_readers=[reader], shutdown_on_exit=False))
     _logs.set_logger_provider(logger_provider)
-    return Telemetry(spans, reader, logs)
+    return Telemetry(spans, reader, log_records)
 
 
 _TELEMETRY = _install_telemetry()
@@ -79,13 +79,14 @@ def fresh_reply_tracker() -> Iterator[None]:
 
 @pytest.fixture
 def restore_logging() -> Iterator[None]:
-    """Put the root and package loggers back the way the test found them."""
-    root, package = logging.getLogger(), logging.getLogger("instagram_mcp")
-    handlers, level, package_level = root.handlers[:], root.level, package.level
+    """Put the loggers that ``logs.setup`` changes back the way the test found them."""
+    root = logging.getLogger()
+    changed = [root, *map(logging.getLogger, (logs.PACKAGE, *logs.SILENT))]
+    handlers, levels = root.handlers[:], [logger.level for logger in changed]
     yield
     root.handlers[:] = handlers
-    root.setLevel(level)
-    package.setLevel(package_level)
+    for logger, level in zip(changed, levels, strict=True):
+        logger.setLevel(level)
 
 
 @pytest.fixture

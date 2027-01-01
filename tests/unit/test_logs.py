@@ -80,8 +80,8 @@ class TestJsonLines:
     def test_other_libraries_log_warnings_only(self) -> None:
         stream = _setup("DEBUG")
         logging.getLogger("private_request").info("GET /direct_v2/threads/%s/", PRIVATE_TEXT)
-        logging.getLogger("instagrapi").warning("rate limited")
-        assert [x["msg"] for x in _lines(stream)] == ["rate limited"]
+        logging.getLogger("another.library").warning("port in use")
+        assert [x["msg"] for x in _lines(stream)] == ["port in use"]
 
     def test_the_sdks_own_errors_are_warnings(self) -> None:
         stream = _setup()

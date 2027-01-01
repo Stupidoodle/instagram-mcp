@@ -179,7 +179,8 @@ Every signal, name and label, the reply latency and the probe routes (`/health`,
 Logs are one JSON object per line: `time`, `level`, `msg`, `service`, `trace_id` and
 `span_id` inside a span, then fields such as `message_id`, `kind` or `error_type`. Message
 text, names, usernames, user ids and thread ids never go into telemetry or INFO+ logs; an
-exception logs its class and frames, not its message.
+exception logs its class and frames, not its message. instagrapi's own lines are left out:
+they carry all of these.
 
 ### E2E tests
 

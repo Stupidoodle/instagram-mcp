@@ -5,13 +5,18 @@ from __future__ import annotations
 import io
 import json
 import logging
+import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import instagrapi
 import pytest
+import requests
+from instagrapi.exceptions import ClientError
+from opentelemetry import _logs
 
-from instagram_mcp import logs, server
+from instagram_mcp import logs, private_api, server
 from instagram_mcp.bridge_client import event_from_dict
 from instagram_mcp.catch_up import CatchUp, ChannelState
 from instagram_mcp.channel import Channel
@@ -21,6 +26,7 @@ from instagram_mcp.mqtt.events import MessageEvent
 if TYPE_CHECKING:
     from instagram_mcp.config import Settings
     from instagram_mcp.mqtt.events import Event
+    from tests.support.telemetry import Telemetry
 
 pytestmark = pytest.mark.usefixtures("restore_logging")
 
@@ -156,3 +162,51 @@ def test_instagram_retries(instagram_client: Any, lines: io.StringIO) -> None:
         assert instagram_client._retry_on_rate_limit(flaky) == "ok"
     (line,) = _assert_clean(lines, 1)
     assert (line["msg"], line["attempt"]) == ("Rate limited or timed out; retrying", 1)
+
+
+def _answering(status: int, body: str) -> instagrapi.Client:
+    """A real instagrapi client whose every request gets this answer."""
+    client = private_api.Client()
+    client.request_timeout = 0
+    client.authorization_data = {"ds_user_id": "1"}
+
+    def send(request: requests.PreparedRequest, **_kwargs: Any) -> requests.Response:
+        response = requests.Response()
+        response.status_code, response.url, response.request = status, str(request.url), request
+        response._content = body.encode()
+        return response
+
+    client.private.get_adapter("https://").send = send
+    return client
+
+
+@pytest.mark.parametrize(
+    ("status", "body"),
+    [
+        (200, f"<html>{NAME}: {TEXT}"),
+        (400, json.dumps({"detail": TEXT})),
+        (401, json.dumps({"message": NAME})),
+        (404, json.dumps({"message": NAME})),
+        (429, json.dumps({"message": NAME})),
+    ],
+)
+def test_instagrapi_says_nothing_of_its_own(
+    lines: io.StringIO, telemetry: Telemetry, status: int, body: str
+) -> None:
+    """It writes handles, ids and pieces of Instagram's answers at WARNING and ERROR."""
+    logs.setup("DEBUG", service="s", stream=lines, provider=_logs.get_logger_provider())
+    client = _answering(status, body)
+    with pytest.raises(ClientError):
+        client.direct_thread(int(THREAD))
+    with pytest.raises(ClientError):
+        client.user_info_by_username_v1("alexandra.m")
+    assert lines.getvalue() == ""
+    assert telemetry.logs.get_finished_logs() == ()
+
+
+def test_every_logger_of_instagrapi_is_silent() -> None:
+    """Fails when an upgrade brings a new one."""
+    package = Path(instagrapi.__file__).parent
+    source = "".join(path.read_text() for path in package.rglob("*.py"))
+    names = set(re.findall(r'getLogger\("([^"]+)"\)', source))
+    assert names and names <= set(logs.SILENT)

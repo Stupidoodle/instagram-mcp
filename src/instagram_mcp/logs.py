@@ -25,6 +25,12 @@ if TYPE_CHECKING:
 
 PACKAGE = "instagram_mcp"
 
+SILENT = ("instagrapi", "private_request", "public_request", "graphql_request", "urllib3")
+"""Loggers whose lines carry handles, thread ids and pieces of Instagram's answers.
+
+What went wrong is logged by this package, as a code and the exception's class.
+"""
+
 _STANDARD = frozenset(vars(logging.LogRecord("", 0, "", 0, "", None, None))) | {
     "message",
     "asctime",
@@ -131,9 +137,8 @@ def setup(
 ) -> logging.Logger:
     """Send every log record through one JSON handler (and OTLP, given a provider).
 
-    This package logs at ``level``; every other library at WARNING, since instagrapi
-    logs its request URLs, with thread ids and usernames, at INFO. Calling it again
-    replaces the handlers it installed before.
+    This package logs at ``level``, every other library at WARNING and those in
+    ``SILENT`` not at all. Calling it again replaces the handlers it installed before.
 
     Args:
         level: ``LOG_LEVEL`` for this package's loggers.
@@ -156,6 +161,8 @@ def setup(
         otlp.addFilter(_AtMostWarn())
         root.addHandler(otlp)
     root.setLevel(logging.WARNING)
+    for name in SILENT:
+        logging.getLogger(name).setLevel(logging.CRITICAL + 1)
     package = logging.getLogger(PACKAGE)
     package.setLevel(getattr(logging, level))
     return package
