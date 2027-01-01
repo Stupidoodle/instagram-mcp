@@ -99,11 +99,19 @@ from instagram_mcp.video import VIDEO_SUFFIXES, duration, frame_strip, has_audio
 
 if TYPE_CHECKING:
     import socket
-    from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
+    from collections.abc import (
+        AsyncGenerator,
+        AsyncIterator,
+        Awaitable,
+        Callable,
+        Iterator,
+        Sequence,
+    )
 
     from opentelemetry.trace import Span
     from pydantic import BaseModel
     from starlette.requests import Request
+    from starlette.types import Receive, Scope, Send
 
     from instagram_mcp.models.schemas import DirectMessage, DirectThread
     from instagram_mcp.raven import ViewMode
@@ -505,14 +513,19 @@ def gw() -> Gateway:
 # ── HTTP: domain event stream ──────────────────────────────────────────────
 
 
-async def event_stream(
-    g: Gateway, q: asyncio.Queue[str | None], first: Sequence[str] = ()
-) -> AsyncIterator[str]:
-    """One subscriber's SSE lines (``first`` frames, then live), until the stream closes."""
-    yield ": connected\n\n"
-    for frame in first:
-        yield frame
+async def event_stream(g: Gateway, last_event_id: str | None) -> AsyncGenerator[str]:
+    """One subscriber's SSE lines (what it missed, then live), until the stream closes.
+
+    It subscribes here and not before: a client can be gone before its first line.
+    """
+    # No await between the snapshot and subscribing: nothing can slip in between.
+    replay, gap = g.events.since(last_event_id)
+    q = g.add_subscriber()
     try:
+        yield ": connected\n\n"
+        yield g.events.hello(gap)
+        for frame in replay:
+            yield frame
         while True:
             try:
                 line = await asyncio.wait_for(q.get(), timeout=20)
@@ -526,6 +539,14 @@ async def event_stream(
         g.remove_subscriber(q)
 
 
+class _EventStream(StreamingResponse):
+    """Closes its lines once the client is gone, also in the middle of writing one."""
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        async with contextlib.aclosing(cast("AsyncGenerator[str]", self.body_iterator)):
+            await super().__call__(scope, receive, send)
+
+
 async def sse_events(request: Request) -> StreamingResponse:
     """SSE stream of every domain event; clients filter to their threads.
 
@@ -533,11 +554,7 @@ async def sse_events(request: Request) -> StreamingResponse:
     """
     g = gw()
     last = request.headers.get("last-event-id") or request.query_params.get("last_event_id")
-    # No await between the snapshot and subscribing: nothing can slip in between.
-    replay, gap = g.events.since(last)
-    q = g.add_subscriber()
-    first = [g.events.hello(gap), *replay]
-    return StreamingResponse(event_stream(g, q, first), media_type="text/event-stream")
+    return _EventStream(event_stream(g, last), media_type="text/event-stream")
 
 
 # ── HTTP: commands + reads (each delegates to the one instagrapi login) ─────

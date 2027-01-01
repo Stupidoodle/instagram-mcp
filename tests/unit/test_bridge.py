@@ -15,6 +15,7 @@ import uvicorn
 from instagram_mcp import bridge
 from instagram_mcp.bridge import Gateway, _thread_json, event_stream, event_to_dict
 from instagram_mcp.client import InstagramClientError
+from instagram_mcp.event_log import EventLog
 from instagram_mcp.models.api import MessageRow
 from instagram_mcp.models.schemas import Reaction
 from instagram_mcp.mqtt.events import (
@@ -180,27 +181,30 @@ class TestJsonSerializers:
 
 def _bare_gateway() -> Gateway:
     g = Gateway.__new__(Gateway)  # no login: only the subscriber plumbing is exercised
-    g._subscribers = set()
+    g._subscribers, g.events = set(), EventLog(10, boot="b")
     return g
 
 
 class TestShutdown:
     async def test_closing_ends_every_stream(self) -> None:
         g = _bare_gateway()
-        q = g.add_subscriber()
+        stream = event_stream(g, None)
+        first = [await anext(stream), await anext(stream)]
+        assert first == [": connected\n\n", g.events.hello(gap=True)]
         g._fan_out("data: {}\n\n")
         g.close_streams()
-        lines = [line async for line in event_stream(g, q)]
-        assert lines == [": connected\n\n", "data: {}\n\n"]
+        assert [line async for line in stream] == ["data: {}\n\n"]
         assert g._subscribers == set()
 
     async def test_replayed_frames_come_before_live_ones(self) -> None:
         g = _bare_gateway()
-        q = g.add_subscriber()
+        g.events.record("{}")
+        missed, hello = g.events.record("{}"), g.events.hello(gap=False)
+        stream = event_stream(g, "b-1")
+        assert await anext(stream) == ": connected\n\n"
         g._fan_out("id: b-3\ndata: {}\n\n")
         g.close_streams()
-        lines = [line async for line in event_stream(g, q, ["event: hello\n", "id: b-2\n"])]
-        assert lines == [": connected\n\n", "event: hello\n", "id: b-2\n", "id: b-3\ndata: {}\n\n"]
+        assert [line async for line in stream] == [hello, missed, "id: b-3\ndata: {}\n\n"]
 
     async def test_the_server_closes_streams_before_waiting_on_connections(self) -> None:
         g = MagicMock()
