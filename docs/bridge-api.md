@@ -4,6 +4,9 @@
 `127.0.0.1:8082`. This page describes what a program needs that follows the chats and
 writes into them. Bodies are JSON unless a route says otherwise.
 
+The bridge asks Instagram one request at a time, and each takes a second or more. Calls at the
+same moment wait for each other, so give every call that reaches Instagram time to spare.
+
 ## Errors
 
 A refused or failed call answers with a status of 400 or more and

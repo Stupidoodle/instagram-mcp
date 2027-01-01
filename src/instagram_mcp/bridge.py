@@ -605,9 +605,7 @@ def _sent(message: DirectMessage | None) -> SentMessage | None:
     """What a send gave back, or None when Instagram didn't confirm it."""
     if message is None:
         return None
-    return SentMessage(
-        message.message_id, message.thread_id or None, message.timestamp, message.client_context
-    )
+    return SentMessage(message.message_id, message.thread_id or None, message.timestamp)
 
 
 async def _send_to_thread(

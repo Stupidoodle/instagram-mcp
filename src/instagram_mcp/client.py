@@ -16,7 +16,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import httpx2
-from instagrapi import Client
 from instagrapi import config as ig_config
 from instagrapi.exceptions import (
     BadPassword,
@@ -39,6 +38,7 @@ from instagram_mcp.models.schemas import (
     Reaction,
     ThreadUser,
 )
+from instagram_mcp.private_api import Client
 from instagram_mcp.raven import ViewMode, send_disappearing
 from instagram_mcp.shares import Share, share_from_message
 from instagram_mcp.video import to_m4a

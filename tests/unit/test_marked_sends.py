@@ -161,21 +161,6 @@ class TestIdempotencyKey:
         assert answer.status_code == 200
         assert answer.json()["message_id"] == app.instagram.threads[THREAD][0]["item_id"]
 
-    async def test_another_sends_answer_confirms_nothing(self, app: Bridge) -> None:
-        other = (await app.send({"Idempotency-Key": "key-0"})).json()
-        item = app.instagram.threads[THREAD][0]
-        real = app.instagram.private_request
-
-        def mixed_up(endpoint: str, **kwargs: Any) -> dict[str, Any]:
-            real(endpoint, **kwargs)
-            return {"payload": {k: item[k] for k in ("item_id", "client_context", "timestamp")}}
-
-        app.gateway.client.client.private_request = mixed_up
-        answer = await app.send(MARKS)
-        assert (answer.status_code, answer.json()["code"]) == (502, "no_answer")
-        app.gateway.client.client.private_request = real
-        assert (await app.send(MARKS)).json()["message_id"] not in (None, other["message_id"])
-
     @pytest.mark.parametrize(
         "headers",
         [{"Idempotency-Key": "k" * 256}, {"X-Sent-By": "c" * 41}, {"X-Sent-By": "caf\u00e9"}],

@@ -48,7 +48,6 @@ class SentMessage:
     message_id: str
     thread_id: str | None = None
     sent_at: datetime | None = None
-    client_context: str | None = None
 
 
 @dataclass(frozen=True)
@@ -112,4 +111,4 @@ def _logged(row: tuple[Any, ...]) -> LoggedSend:
     if message_id is None:
         return entry
     at = datetime.fromisoformat(sent_at) if sent_at else None
-    return dataclasses.replace(entry, sent=SentMessage(message_id, thread_id, at, token))
+    return dataclasses.replace(entry, sent=SentMessage(message_id, thread_id, at))

@@ -28,7 +28,7 @@ def test_a_send_is_found_by_key_token_and_message(log: SendLog) -> None:
     assert log.begin("t1", MARK, now=100.0) == LoggedSend("t1", MARK)
     assert log.by_key("key-1", now=100.0) == LoggedSend("t1", MARK)
     log.confirm("t1", SentMessage("m1", "42", AT), now=100.0)
-    sent = LoggedSend("t1", MARK, SentMessage("m1", "42", AT, "t1"))
+    sent = LoggedSend("t1", MARK, SentMessage("m1", "42", AT))
     assert log.by_key("key-1", now=100.0) == sent
     assert log.match("t1", now=100.0) == sent
     assert log.match(None, "m1", now=100.0) == sent

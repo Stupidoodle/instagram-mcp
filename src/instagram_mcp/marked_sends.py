@@ -156,7 +156,7 @@ class MarkedSends:
         try:
             with sending_as(entry.token):
                 sent = await call()
-            if sent is None or self._is_anothers(sent, entry):
+            if sent is None:
                 return self._came_back(entry)
             self._log.confirm(entry.token, sent)
             return sent
@@ -172,15 +172,6 @@ class MarkedSends:
         finally:
             del self._running[running]
             running.set_result(None)
-
-    def _is_anothers(self, sent: SentMessage, entry: LoggedSend) -> bool:
-        """Whether an answer names the message of another marked send.
-
-        instagrapi keeps the last answer on the client, so two calls at the same moment
-        can, rarely, read each other's.
-        """
-        other = self._log.match(sent.client_context) if sent.client_context else None
-        return other is not None and other.token != entry.token
 
     def _came_back(self, entry: LoggedSend) -> SentMessage | None:
         """The message of a send without an answer, if its event has already arrived."""
