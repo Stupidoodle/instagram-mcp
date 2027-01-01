@@ -146,7 +146,7 @@ the next page. It is `null` once the first message of the chat has been reached.
   "users": [{"user_id": "2000", "username": "alex.m", "full_name": "Alex M"}],
   "messages": [
     {"message_id": "30000000000000000000000000000000002", "user_id": "2000",
-      "username": "Alex M", "text": "yes", "media_type": "text", "media_url": null,
+      "username": "Alex M", "handle": "alex.m", "text": "yes", "media_type": "text", "media_url": null,
       "link_url": null, "link_title": null, "share": null,
       "timestamp": "2026-11-14T18:00:00+01:00", "is_from_me": false, "seen_since": null,
       "reactions": [{"user_id": "1000", "emoji": "❤️"}],
@@ -167,12 +167,30 @@ the next page. It is `null` once the first message of the chat has been reached.
 - A rate limit is passed on at once as 429 `limited`. Leave some seconds between pages, and
   stop for a while after a 429.
 
-`quoted_message_id` is the message this one replies to. `view_mode` is set on disappearing
+`username` is the sender's full name when there is one (older clients rely on that).
+`handle` is the real handle; it is `null` for the account's own messages and for somebody
+who has left the group. `quoted_message_id` is the message this one replies to.
+`view_mode` is set on disappearing
 photos and videos (`media_type` `raven_media`): `once`, `replayable`, or `permanent` for one
 kept in the chat. `idempotency_key` and `sent_by` are there for a day after the send.
 
 `GET /messages` and `GET /thread` (`?thread_id=&amount=`) give the newest messages with the
 same fields.
+
+### Chats
+
+`GET /threads?amount=`, `GET /pending`, `GET /thread` and `GET /history` describe a chat with
+`is_group` and its `users`, without the account itself. There `username` is the real handle:
+
+```json
+{"thread_id": "340282366841700000000000000000000000001", "thread_title": "Alex M",
+  "users": [{"user_id": "2000", "username": "alex.m", "full_name": "Alex M"}],
+  "is_group": false, "is_muted": false, "unread": false,
+  "last_activity_at": "2026-11-14T18:00:00+01:00"}
+```
+
+Events carry only the `thread_id`: look the chat up to learn whether it is a group and who is
+in it.
 
 ## Media
 
@@ -216,3 +234,27 @@ and from this API alike. `idempotency_key` and `sent_by` are set on those sent t
 API with the headers above and `null` on all others, so an own message with neither was
 written on the phone, or by a client that sends no headers. An edit (`"edited": true`)
 carries no marks.
+
+### `reaction`
+
+```json
+{"type": "reaction", "thread_id": "340282366841700000000000000000000000001",
+  "item_id": "30000000000000000000000000000000001", "user_id": "2000",
+  "reaction_type": "emojis", "emoji": "🔥", "action": "added"}
+```
+
+`action` is `added`, `removed`, or `unknown` when Instagram's event doesn't say. Everybody has
+one reaction per message, so an `added` replaces the one before. `emoji` is `null` on
+`removed`, and may be on an `added` with `reaction_type` `likes`, which is a ❤️.
+
+### The others
+
+```json
+{"type": "read", "thread_id": "...", "user_id": "2000", "item_id": "...", "timestamp": 1770000000000000}
+{"type": "typing", "thread_id": "...", "user_id": "2000", "activity_status": 1, "ttl": 12000}
+{"type": "unsent", "thread_id": "...", "item_id": "...", "user_id": "2000"}
+{"type": "thread", "thread_id": "...", "op": "replace", "path": "/direct_v2/..."}
+```
+
+A `read` with the account's own `user_id` (`self_user_id` in `GET /health`) means the chat was
+read on the phone or through `/mark_read`.

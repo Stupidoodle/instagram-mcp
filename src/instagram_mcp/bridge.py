@@ -152,6 +152,7 @@ def event_to_dict(event: Event) -> dict[str, Any] | None:  # noqa: PLR0911
             "user_id": str(event.user_id),
             "reaction_type": event.reaction_type,
             "emoji": event.emoji,
+            "action": event.action,
         }
     if isinstance(event, SeenEvent):
         return {

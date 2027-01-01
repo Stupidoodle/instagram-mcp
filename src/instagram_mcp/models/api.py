@@ -96,6 +96,7 @@ class MessageRow(BaseModel):
     message_id: str
     user_id: str
     username: str = Field(..., description="The sender's full name, or the handle without one")
+    handle: str | None = Field(..., description="The sender's handle; null for the account's own")
     text: str | None
     media_type: str
     media_url: str | None
@@ -119,6 +120,7 @@ class MessageRow(BaseModel):
             message_id=message.message_id,
             user_id=message.sender.user_id,
             username=message.sender.username,
+            handle=message.sender_handle,
             text=content.text,
             media_type=content.media_type.value,
             media_url=content.media_url,

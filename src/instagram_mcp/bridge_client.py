@@ -97,6 +97,7 @@ def event_from_dict(d: dict[str, Any]) -> Event | None:  # noqa: PLR0911
                 user_id=int(d.get("user_id") or 0),
                 reaction_type=d.get("reaction_type", "emojis"),
                 emoji=d.get("emoji"),
+                action=d.get("action", "unknown"),
             )
         if kind == "read":
             return SeenEvent(

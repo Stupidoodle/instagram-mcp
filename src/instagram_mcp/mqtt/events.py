@@ -7,7 +7,7 @@ or Skywalker pubsub (topic 88) and routed by thread_id.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
     from instagram_mcp.shares import Share
@@ -53,6 +53,9 @@ class SeenEvent(Event):
     timestamp: int
 
 
+type ReactionAction = Literal["added", "removed", "unknown"]
+
+
 @dataclass(frozen=True)
 class ReactionEvent(Event):
     """Reaction added or removed (topic 146, op=add/remove on reactions path)."""
@@ -60,7 +63,8 @@ class ReactionEvent(Event):
     item_id: str
     user_id: int
     reaction_type: str  # "likes" or "emojis"
-    emoji: str | None  # None when reaction removed
+    emoji: str | None  # None when it was removed, and on a like that names none
+    action: ReactionAction = "unknown"
 
 
 @dataclass(frozen=True)

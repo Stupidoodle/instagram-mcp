@@ -63,7 +63,7 @@ class TestEventToDict:
         assert event_to_dict(event)["share"] == share.to_dict()
 
     def test_reaction(self) -> None:
-        event = ReactionEvent("t1", "i1", 5, "emojis", "🔥")
+        event = ReactionEvent("t1", "i1", 5, "emojis", "🔥", "added")
         assert event_to_dict(event) == {
             "type": "reaction",
             "thread_id": "t1",
@@ -71,6 +71,7 @@ class TestEventToDict:
             "user_id": "5",
             "reaction_type": "emojis",
             "emoji": "🔥",
+            "action": "added",
         }
 
     def test_read(self) -> None:
@@ -152,12 +153,14 @@ class TestJsonSerializers:
             reactions=[Reaction(user_id="2", emoji="🩷")],
             quoted_message_id="m0",
             view_mode=None,
+            sender_handle="a.b",
         )
         data = MessageRow.of(msg, SendMark(sent_by="crm")).model_dump(mode="json")
         assert data == {
             "message_id": "m1",
             "user_id": "1",
             "username": "a",
+            "handle": "a.b",
             "text": "hi",
             "media_type": "text",
             "media_url": None,

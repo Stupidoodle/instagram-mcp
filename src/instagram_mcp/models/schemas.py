@@ -81,7 +81,8 @@ class DirectMessage(BaseModel):
     Attributes:
         message_id: Unique message identifier.
         thread_id: ID of the thread this message belongs to.
-        sender: User who sent the message.
+        sender: User who sent the message; its username is the full name when there is one.
+        sender_handle: The sender's real handle, when the thread names them.
         content: Message content.
         timestamp: When the message was sent.
         is_sent_by_viewer: Whether the authenticated user sent this message.
@@ -93,6 +94,9 @@ class DirectMessage(BaseModel):
     message_id: str = Field(..., description="Unique message ID")
     thread_id: str = Field(..., description="Thread ID")
     sender: ThreadUser = Field(..., description="Message sender")
+    sender_handle: str | None = Field(
+        default=None, description="The sender's handle, when the thread names them"
+    )
     content: MessageContent = Field(..., description="Message content")
     timestamp: datetime = Field(..., description="Message timestamp")
     is_sent_by_viewer: bool = Field(default=False, description="Whether sent by authenticated user")

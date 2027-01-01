@@ -208,8 +208,10 @@ def _convert_message(
 
     # Look up user from thread's users, fall back to message's user info
     user_id = str(msg.user_id) if msg.user_id else "0"
+    handle = None
     if users_by_id and user_id in users_by_id:
         sender = users_by_id[user_id]
+        handle = sender.username
         # Prefer full_name over username for display
         if sender.full_name:
             sender = ThreadUser(
@@ -259,6 +261,7 @@ def _convert_message(
         view_mode=_view_mode(msg),
         thread_id=thread_id,
         sender=sender,
+        sender_handle=handle,
         content=content,
         timestamp=msg.timestamp,
         is_sent_by_viewer=is_sent,

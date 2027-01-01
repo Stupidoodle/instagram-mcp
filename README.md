@@ -194,7 +194,7 @@ Then run `uv run pytest -m e2e`.
 - Python 3.14 + uv
 - MCP Python SDK 2 (`MCPServer`), pushing events as a Claude Code channel
 - instagrapi for the Instagram API, raw MQTToT for realtime
-- 361 unit and integration tests, plus a stdio wire test for the channel
+- Unit and integration tests, plus a stdio wire test for the channel
 
 ## Disclaimer
 

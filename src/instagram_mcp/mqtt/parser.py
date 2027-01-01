@@ -20,6 +20,7 @@ from instagram_mcp.links import unwrap_link
 from instagram_mcp.mqtt.events import (
     Event,
     MessageEvent,
+    ReactionAction,
     ReactionEvent,
     SeenEvent,
     ThreadEvent,
@@ -369,6 +370,15 @@ def _parse_seen(thread_id: str, user_id_str: str, value_str: str) -> SeenEvent |
     )
 
 
+# What a patch does to a reaction. A changed emoji comes as a replace; anything else
+# Instagram may send one day is passed on as "unknown", never guessed.
+_REACTION_ACTIONS: dict[str, ReactionAction] = {
+    "add": "added",
+    "replace": "added",
+    "remove": "removed",
+}
+
+
 def _parse_reaction(
     thread_id: str,
     item_id: str,
@@ -403,6 +413,7 @@ def _parse_reaction(
         user_id=user_id,
         reaction_type=reaction_type,
         emoji=emoji,
+        action=_REACTION_ACTIONS.get(op, "unknown"),
     )
 
 

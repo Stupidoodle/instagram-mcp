@@ -3,6 +3,8 @@
 import json
 import zlib
 
+import pytest
+
 from instagram_mcp.mqtt.events import (
     MessageEvent,
     ReactionEvent,
@@ -325,6 +327,22 @@ class TestParseIrisReactionEvent:
         assert isinstance(events[0], ReactionEvent)
         assert events[0].emoji is None
         assert events[0].reaction_type == "likes"
+
+
+@pytest.mark.parametrize(
+    ("op", "action", "emoji"),
+    [
+        ("add", "added", "\U0001f525"),
+        ("replace", "added", "\U0001f525"),  # a changed emoji
+        ("remove", "removed", None),
+        ("merge", "unknown", "\U0001f525"),  # nothing Instagram is known to send
+    ],
+)
+def test_what_happened_to_a_reaction(op: str, action: str, emoji: str | None) -> None:
+    path = "/direct_v2/threads/1/items/2/reactions/emojis/3"
+    patch = {"op": op, "path": path, "value": json.dumps({"emoji": "\U0001f525"})}
+    (event,), _ = parse_payload("146", _patches(patch))
+    assert event == ReactionEvent("1", "2", 3, "emojis", emoji, action)
 
 
 def _patches(*patches: dict[str, str], seq_id: int = 10) -> bytes:

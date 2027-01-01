@@ -62,6 +62,7 @@ class TestPages:
             "message_id": reply["item_id"],
             "user_id": str(ME),
             "username": "you",
+            "handle": None,
             "text": "yes",
             "media_type": "text",
             "media_url": None,
@@ -109,6 +110,18 @@ class TestPages:
         rows = (await _page(app))["messages"]
         assert [m["text"] for m in rows] == ["after", None, "before"]
         assert (rows[1]["message_id"], rows[1]["media_type"]) == (broken["item_id"], "unknown")
+
+    async def test_the_name_and_the_real_handle(self, app: Bridge) -> None:
+        app.instagram.is_group = True
+        app.instagram.add(text="hi")
+        app.instagram.add(sender=3000, text="bye")  # has left the group since
+        for path in ("/history", "/messages", "/thread"):
+            answer = (await app.http.get(path, params={"thread_id": THREAD})).json()
+            names = [(m["username"], m["handle"]) for m in answer["messages"]]
+            assert names == [("unknown", None), ("Alex M", "alex.m")]
+            if path != "/messages":
+                assert answer["is_group"] is True
+                assert answer["users"][0]["username"] == "alex.m"
 
     async def test_own_sends_carry_their_marks(self, app: Bridge) -> None:
         sent = (await app.send({"Idempotency-Key": "key-1", "X-Sent-By": "crm"})).json()

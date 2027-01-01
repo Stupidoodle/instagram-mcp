@@ -67,7 +67,7 @@ ROUND_TRIP_EVENTS: list[Event] = [
         share=Share(kind="reel", url="https://www.instagram.com/reel/A/", author="x"),
     ),
     ReactionEvent("t1", "i1", 5, "emojis", "🔥"),
-    ReactionEvent("t1", "i1", 5, "likes", None),
+    ReactionEvent("t1", "i1", 5, "likes", None, "removed"),
     SeenEvent("t1", 5, "i1", 42),
     TypingEvent("t1", 5, 1, 10000),
     UnsendEvent("t1", "i1", 5),
