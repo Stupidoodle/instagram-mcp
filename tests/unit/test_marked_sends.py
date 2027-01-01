@@ -4,9 +4,14 @@ from __future__ import annotations
 
 import asyncio
 from typing import TYPE_CHECKING, Any
+from unittest.mock import patch
 
 import pytest
-from instagrapi.exceptions import ClientConnectionError, PleaseWaitFewMinutes
+from instagrapi.exceptions import (
+    ClientConnectionError,
+    ClientThrottledError,
+    PleaseWaitFewMinutes,
+)
 
 from tests.support.bridge_app import TEXT
 from tests.support.instagram import HER, ME, THREAD
@@ -137,6 +142,33 @@ class TestIdempotencyKey:
         found = (await app.send(MARKS)).json()
         (item,) = app.instagram.threads[THREAD]  # not sent a second time
         assert found["message_id"] == item["item_id"]
+
+    @pytest.mark.parametrize("kind", ["text", "link"])
+    async def test_it_is_found_even_when_nothing_else_can_be_read(
+        self, app: Bridge, kind: str
+    ) -> None:
+        app.instagram.answer_with = ClientConnectionError("gone")
+        await app.send(MARKS)
+        app.instagram.answer_with = None
+        item = app.instagram.threads[THREAD][0]
+        if kind == "link":  # its token is inside the link, and the link has no preview
+            link = {"text": "https://example.com", "client_context": item.pop("client_context")}
+            item |= {"item_type": "link", "link": link}
+        app.instagram.add(item_type="xma_clip", xma_clip=["new to everybody"])
+        app.instagram.add(media={"id": None})
+        assert (await app.send(MARKS)).json()["message_id"] == item["item_id"]
+        assert len(app.instagram.threads[THREAD]) == 3
+
+    async def test_a_limit_while_looking_is_passed_on_at_once(self, app: Bridge) -> None:
+        app.instagram.answer_with = ClientConnectionError("gone")
+        await app.send(MARKS)
+        app.instagram.requests.clear()
+        app.instagram.answer_with = ClientThrottledError("429 Too Many Requests")
+        with patch("instagram_mcp.client.time.sleep") as wait:
+            answer = await app.send(MARKS)
+        wait.assert_not_called()
+        assert answer.json()["code"] == "limited"
+        assert app.instagram.paths() == [f"direct_v2/threads/{THREAD}/"]  # nothing was sent
 
     async def test_one_that_never_went_out_is_sent_under_the_same_token(self, app: Bridge) -> None:
         app.instagram.answer_with = PleaseWaitFewMinutes("slow down")

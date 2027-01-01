@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import httpx2
 import pytest
+from instagrapi.exceptions import ClientThrottledError
 from PIL import Image
 
 from instagram_mcp import uploads
@@ -159,6 +160,14 @@ class TestFetchedFiles:
         item = app.instagram.add(text="hi")
         answer = await _get(app, item["item_id"])
         assert (answer.status_code, answer.json()["code"]) == (422, "no_media")
+
+    async def test_a_limit_is_passed_on_at_once(self, app: Bridge) -> None:
+        app.instagram.answer_with = ClientThrottledError("429 Too Many Requests")
+        with patch("instagram_mcp.client.time.sleep") as wait:
+            answer = await _get(app)
+        wait.assert_not_called()
+        assert (answer.status_code, answer.json()["code"]) == (429, "limited")
+        assert len(app.instagram.requests) == 1
 
     async def test_a_file_instagram_keeps(self, app: Bridge) -> None:
         item = app.instagram.add(item_type="media", media=CDN)

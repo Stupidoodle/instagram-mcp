@@ -102,7 +102,7 @@ nothing is sent.
 - After `no_answer` nobody knows whether the message arrived. The retry first looks for it
   among the newest 20 messages of the chat and answers with it when it is there. Only
   when it isn't is the message sent again, under the same token as before. If the chat
-  can't be read, the retry fails and sends nothing.
+  can't be read, the retry fails at once and sends nothing.
 
 The MCP server in this repo sends `X-Sent-By: instagram-mcp` with everything it writes
 (`INSTAGRAM_SENT_BY` gives it another name), and no key.
@@ -244,6 +244,8 @@ as the MP4 files Instagram stores, sometimes typed `video/mp4`; the message says
 - View-once and replayable photos and videos are kept with the media that arrives live,
   since Instagram may not hand them out again (`no_media` when it doesn't). That is
   `PERMANENT_MEDIA` in `client.py`; switched off, they only go into the temporary folder.
+- A rate limit is passed on at once as 429 `limited`. A long video takes as long as its
+  download: leave `/media` more time than a read.
 - The ids are all a caller can say. A path is never taken, and a link that leads out of the
   media folders is not followed.
 

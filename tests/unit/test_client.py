@@ -762,6 +762,15 @@ class TestRetryOnRateLimit:
 
         assert instagram_client.client.direct_thread.call_count == 1
 
+    def test_an_id_with_these_digits_is_no_rate_limit(
+        self, instagram_client: InstagramClient
+    ) -> None:
+        error = Exception("404 Client Error for url: https://x/threads/34028236684294670")
+        instagram_client.client.direct_thread.side_effect = error
+        with pytest.raises(Exception, match="404"):
+            instagram_client.get_messages("123456789")
+        assert instagram_client.client.direct_thread.call_count == 1
+
     def test_retries_on_429(self, instagram_client: InstagramClient) -> None:
         """Test that HTTP 429 also triggers retry."""
         mock_thread = MagicMock()

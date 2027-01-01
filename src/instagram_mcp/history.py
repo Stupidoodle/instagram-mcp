@@ -120,8 +120,16 @@ def _message(item: dict[str, Any], thread_id: str) -> DirectMessage | None:
             "A message could not be read in full",
             extra={"item_type": str(item.get("item_type")), "error_type": type(exc).__name__},
         )
-        bare = {name: data[name] for name in _BARE if name in data}
-        return extractors.extract_direct_message({**bare, "thread_id": thread_id})
+        return extractors.extract_direct_message({**_bare(data), "thread_id": thread_id})
+
+
+def _bare(item: dict[str, Any]) -> dict[str, Any]:
+    """A message without its contents; a link keeps its words and its token inside."""
+    bare = {name: item[name] for name in _BARE if name in item}
+    link = item.get("link")
+    if isinstance(link, dict):
+        bare |= {name: bare.get(name) or link.get(name) for name in ("text", "client_context")}
+    return bare
 
 
 def _is_older(message_id: str, than: str) -> bool:

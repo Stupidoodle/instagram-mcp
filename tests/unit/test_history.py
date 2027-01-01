@@ -4,9 +4,14 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
+from unittest.mock import patch
 
 import pytest
-from instagrapi.exceptions import ClientNotFoundError, PleaseWaitFewMinutes
+from instagrapi.exceptions import (
+    ClientNotFoundError,
+    ClientThrottledError,
+    PleaseWaitFewMinutes,
+)
 
 from tests.support.instagram import HER, ME, THREAD
 
@@ -188,6 +193,15 @@ class TestQuotes:
         answer = await app.send(quoted_message_id=gone["item_id"])
         assert (answer.status_code, answer.json()["code"]) == (404, "not_found")
         assert not any("/broadcast/" in path for path in app.instagram.paths())
+
+    async def test_a_limit_is_passed_on_at_once(self, app: Bridge) -> None:
+        question = app.instagram.add(text="dinner?")
+        app.instagram.answer_with = ClientThrottledError("429 Too Many Requests")
+        with patch("instagram_mcp.client.time.sleep") as wait:
+            answer = await app.send(quoted_message_id=question["item_id"])
+        wait.assert_not_called()
+        assert answer.json()["code"] == "limited"
+        assert len(app.instagram.requests) == 1
 
     async def test_the_search_stops_where_the_message_would_be(self, app: Bridge) -> None:
         for _ in range(70):

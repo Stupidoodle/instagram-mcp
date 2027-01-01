@@ -7,6 +7,7 @@ session persistence and proper error handling for MCP server usage.
 import dataclasses
 import json
 import logging
+import re
 import sys
 import tempfile
 import time
@@ -49,6 +50,9 @@ if TYPE_CHECKING:
     from instagrapi.types import User as IGUser
 
 logger = logging.getLogger("instagram_mcp")
+
+# As words of their own: the long ids in an error's text can contain the same digits.
+_RATE_LIMITED = re.compile(r"\b(467|429)\b")
 
 instagrapi_patches.apply()
 
@@ -455,7 +459,7 @@ class InstagramClient:
                 return operation(*args, **kwargs)
             except Exception as e:
                 error_str = str(e)
-                is_rate_limit = "467" in error_str or "429" in error_str
+                is_rate_limit = _RATE_LIMITED.search(error_str) is not None
                 is_timeout = "timeout" in error_str.lower() or "timed out" in error_str.lower()
                 if not is_rate_limit and not is_timeout:
                     raise
@@ -941,6 +945,8 @@ class InstagramClient:
     def find_sent(self, thread_id: str, token: str) -> DirectMessage | None:
         """The message sent under a token, if it is among the newest of its thread.
 
+        One request, and a rate limit is raised at once: a send is waiting for this.
+
         Args:
             thread_id: ID of the thread.
             token: The token (client_context) it was sent under.
@@ -948,8 +954,10 @@ class InstagramClient:
         Returns:
             DirectMessage: The message, or None when it isn't there.
         """
-        found = (m for m in self.get_messages(thread_id) if m.client_context == token)
-        return next(found, None)
+        for message in history.page(self.client.private_request, thread_id).thread.messages:
+            if _client_context(message) == token:
+                return _convert_message(message, thread_id)
+        return None
 
     def delete_message(self, thread_id: str, message_id: str) -> bool:
         """Delete a message from a thread.
@@ -1026,7 +1034,7 @@ class InstagramClient:
         Raises:
             InstagramClientError: If the message isn't a share of a reel, post or story.
         """
-        item = self._find_message(thread_id, message_id)
+        item = self._retry_on_rate_limit(self._find_message, thread_id, message_id)
         share = share_from_message(item)
         if share is None or not share.media_id:
             msg = f"message {message_id} ({item.item_type}) isn't a shared reel, post or story"
@@ -1043,8 +1051,7 @@ class InstagramClient:
         self, thread_id: str, message_id: str, cursor: str | None = None
     ) -> IGDirectMessage:
         """A message among the latest 100 of its thread, or the 100 from a cursor on."""
-        request = self.client.private_request
-        item = self._retry_on_rate_limit(history.find, request, thread_id, message_id, cursor)
+        item = history.find(self.client.private_request, thread_id, message_id, cursor)
         if item is None:
             msg = f"message {message_id} not found in this thread"
             raise MessageNotFoundError(msg)
@@ -1076,7 +1083,7 @@ class InstagramClient:
             InstagramClientError: If the message isn't found, is view-once without an
                 ephemeral folder, or has no media.
         """
-        item = self._find_message(thread_id, message_id)
+        item = self._retry_on_rate_limit(self._find_message, thread_id, message_id)
         ephemeral = False
         if _disappears(item) and not self.PERMANENT_MEDIA:
             if ephemeral_folder is None:
@@ -1098,6 +1105,8 @@ class InstagramClient:
         cursor: str | None = None,
     ) -> Path:
         """Download what a message shows, for somebody who asks for it once.
+
+        A rate limit is raised at once: that somebody is waiting for the answer.
 
         It goes into the temporary folder, which is owner-only and swept by the caller. Not
         so view-once and replayable media while ``PERMANENT_MEDIA`` is on: that is kept,
