@@ -841,6 +841,7 @@ async def first_message(request: Request) -> JSONResponse:
     g = gw()
 
     async def call() -> SentMessage | None:
+        g.limits.take("first_message")  # here, so a retry that finds its message is free
         size = len(body.text.encode())
         write = g.client.write_to_user
         return _sent(await _platform_send("text", size, write, body.user_id, body.text))
@@ -849,11 +850,8 @@ async def first_message(request: Request) -> JSONResponse:
         found = g.client.find_sent_to_user
         return _sent(await run_in_threadpool(found, body.user_id, token))
 
-    sent = g.sends.answered(mark)
-    if sent is None:
-        g.limits.take("first_message")
-        with _failures_answered():
-            sent = await (g.sends.send(mark, call, find) if mark else call())
+    with _failures_answered():
+        sent = await (g.sends.send(mark, call, find) if mark else call())
     if sent is None:
         raise ApiError(*NO_ANSWER)
     return _model(

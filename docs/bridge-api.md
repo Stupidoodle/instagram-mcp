@@ -136,8 +136,9 @@ follower list.
   profile. Keep the id: it stays when the handle changes.
 - `/first_message` uses the one-to-one chat when there is one already, and opens one
   otherwise. It sends text only, since Instagram takes photos and voice messages only in an
-  existing chat. With an `Idempotency-Key` a retry finds its message again like on `/send`,
-  and a replayed answer doesn't count.
+  existing chat. With an `Idempotency-Key` a retry finds its message again like on `/send`.
+  Only attempts to send count: a retry that gets the first answer again, or finds its message in
+  the chat, is free.
 - `not_allowed` means this person takes no messages from strangers.
 
 ## History

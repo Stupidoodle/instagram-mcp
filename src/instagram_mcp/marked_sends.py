@@ -78,11 +78,6 @@ class MarkedSends:
         """Close the log."""
         self._log.close()
 
-    def answered(self, mark: SendMark | None) -> SentMessage | None:
-        """The message a mark's key already stands for, if it is confirmed."""
-        found = self._log.by_key(mark.idempotency_key) if mark and mark.idempotency_key else None
-        return found.sent if found else None
-
     async def send(
         self,
         mark: SendMark,

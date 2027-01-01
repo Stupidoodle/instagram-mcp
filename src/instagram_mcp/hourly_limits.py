@@ -44,12 +44,14 @@ class HourlyLimits(SqliteStore):
                 seconds until the next one in ``Retry-After``.
         """
         at = time.time() if now is None else now
-        self._write("DELETE FROM calls WHERE called_at <= ?", (at - _HOUR_S,))
-        calls = self._read(
-            "SELECT called_at FROM calls WHERE action = ? ORDER BY called_at", (action,)
-        )
-        if len(calls) >= PER_HOUR[action]:
-            wait = math.ceil(calls[-PER_HOUR[action]][0] + _HOUR_S - at)
-            msg = f"only {PER_HOUR[action]} of these calls an hour"
-            raise ApiError(429, "hourly_limit", msg, headers={"Retry-After": str(wait)})
-        self._write("INSERT INTO calls VALUES (?, ?)", (action, at))
+        with self._lock, self._db:  # one transaction: nobody counts in between
+            self._db.execute("DELETE FROM calls WHERE called_at <= ?", (at - _HOUR_S,))
+            calls = self._db.execute(
+                "SELECT called_at FROM calls WHERE action = ? ORDER BY called_at", (action,)
+            ).fetchall()
+            if len(calls) < PER_HOUR[action]:
+                self._db.execute("INSERT INTO calls VALUES (?, ?)", (action, at))
+                return
+        wait = math.ceil(calls[-PER_HOUR[action]][0] + _HOUR_S - at)
+        msg = f"only {PER_HOUR[action]} of these calls an hour"
+        raise ApiError(429, "hourly_limit", msg, headers={"Retry-After": str(wait)})

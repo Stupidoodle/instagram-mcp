@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -95,9 +96,11 @@ class TestFirstMessage:
         app.instagram.before_answer = lose_it
         lost = await _post(app, "/first_message", HELLO, headers)
         assert (lost.status_code, lost.json()["code"]) == (502, "no_answer")
-        found = await _post(app, "/first_message", HELLO, headers)
-        (item,) = app.instagram.threads[NEW_THREAD]
-        assert found.json()["message_id"] == item["item_id"]
+        for _ in range(PER_HOUR["first_message"]):  # which doesn't count: nothing is sent
+            app.gateway.sends._log._write("UPDATE sends SET message_id = NULL")
+            found = await _post(app, "/first_message", HELLO, headers)
+            (item,) = app.instagram.threads[NEW_THREAD]
+            assert found.json()["message_id"] == item["item_id"]
 
     async def test_one_that_never_went_out_is_sent(self, app: Bridge) -> None:
         headers = {"Idempotency-Key": "key-1"}
@@ -106,6 +109,15 @@ class TestFirstMessage:
         assert (nothing.status_code, nothing.json()["code"]) == (502, "no_answer")
         del app.gateway.client.client.direct_send
         assert (await _post(app, "/first_message", HELLO, headers)).status_code == 200
+
+    async def test_a_retry_that_sends_counts(self, app: Bridge) -> None:
+        headers = {"Idempotency-Key": "key-1"}
+        app.gateway.client.client.direct_send = lambda *_a, **_k: None
+        for _ in range(PER_HOUR["first_message"]):
+            nothing = await _post(app, "/first_message", HELLO, headers)
+            assert nothing.json()["code"] == "no_answer"
+        refused = await _post(app, "/first_message", HELLO, headers)
+        assert (refused.status_code, refused.json()["code"]) == (429, "hourly_limit")
 
     async def test_somebody_who_takes_no_requests(self, app: Bridge) -> None:
         def refuse(_item: dict[str, Any]) -> None:
@@ -179,3 +191,21 @@ def test_the_hour_rolls(tmp_path: Path, request: pytest.FixtureRequest) -> None:
     assert refusal.value.headers == {"Retry-After": "3000"}
     limits.take("resolve", now=600.0)  # counted on its own
     limits.take("first_message", now=3600.0)
+
+
+def test_two_programs_on_one_file_share_the_hour(
+    tmp_path: Path, request: pytest.FixtureRequest
+) -> None:
+    stores = [HourlyLimits(tmp_path / "bridge.db") for _ in range(4)]
+    for store in stores:
+        request.addfinalizer(store.close)
+
+    def take(number: int) -> bool:
+        try:
+            stores[number % len(stores)].take("approve")
+        except ApiError:
+            return False
+        return True
+
+    with ThreadPoolExecutor(8) as threads:
+        assert sum(threads.map(take, range(60))) == PER_HOUR["approve"]
