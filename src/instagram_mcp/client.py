@@ -20,6 +20,7 @@ from instagrapi import config as ig_config
 from instagrapi.exceptions import (
     BadPassword,
     ChallengeRequired,
+    ClientNotFoundError,
     ClientUnauthorizedError,
     LoginRequired,
     TwoFactorRequired,
@@ -734,6 +735,77 @@ class InstagramClient:
             tid = str(result.thread_id) if hasattr(result, "thread_id") else ""
             return _convert_message(result, tid)
         return None
+
+    def account_of(self, username: str) -> ThreadUser:
+        """The account behind one handle the caller was given.
+
+        One request. instagrapi's user_id_from_username asks up to three more places when
+        the first one fails, also when it fails because Instagram is limiting the account.
+
+        Args:
+            username: The handle, without an @.
+
+        Returns:
+            ThreadUser: The account.
+        """
+        return _convert_user(self.client.user_info_by_username_v1(username))
+
+    def thread_with(self, user_id: str) -> str | None:
+        """The existing one-to-one thread with somebody, if there is one.
+
+        Args:
+            user_id: ID of the other person.
+
+        Returns:
+            str: The thread's ID, or None.
+        """
+        try:
+            result = self.client.direct_thread_by_participants([int(user_id)])
+        except ClientNotFoundError:
+            return None
+        thread = result.get("thread") or result
+        thread_id = thread.get("thread_id")
+        return str(thread_id) if thread_id else None
+
+    def write_to_user(self, user_id: str, text: str) -> DirectMessage | None:
+        """Send a text to one person, in the thread they share or else in a new one.
+
+        Args:
+            user_id: ID of the person.
+            text: Message text.
+
+        Returns:
+            DirectMessage: The sent message with its thread, or None if failed.
+        """
+        thread_id = self.thread_with(user_id)
+        if thread_id is not None:
+            return self.reply_to_thread(thread_id, text)
+        result = self.client.direct_send(text, user_ids=[int(user_id)])
+        return _convert_message(result, str(result.thread_id or "")) if result else None
+
+    def find_sent_to_user(self, user_id: str, token: str) -> DirectMessage | None:
+        """The message sent to somebody under a token, if it is in the thread with them.
+
+        Args:
+            user_id: ID of the person.
+            token: The token (client_context) it was sent under.
+
+        Returns:
+            DirectMessage: The message, or None when it isn't there.
+        """
+        thread_id = self.thread_with(user_id)
+        return self.find_sent(thread_id, token) if thread_id else None
+
+    def approve_request(self, thread_id: str) -> bool:
+        """Accept one message request, so its thread moves to the inbox.
+
+        Args:
+            thread_id: ID of the requested thread.
+
+        Returns:
+            bool: True if successful.
+        """
+        return bool(self.client.direct_pending_approve(int(thread_id)))
 
     def reply_to_thread(
         self, thread_id: str, text: str, quoted_message_id: str | None = None

@@ -9,6 +9,7 @@ from unittest.mock import MagicMock
 
 from instagram_mcp.bridge import Gateway
 from instagram_mcp.event_log import EventLog
+from instagram_mcp.hourly_limits import HourlyLimits
 from instagram_mcp.marked_sends import MarkedSends
 from instagram_mcp.media import InboundMedia
 from instagram_mcp.send_log import SendLog
@@ -40,6 +41,7 @@ class Bridge:
         g.events, g._subscribers, g._loop = EventLog(10), set(), asyncio.get_running_loop()
         log = SendLog(self.folder / "bridge.db")
         g.sends = MarkedSends(log, g.client.new_send_token, hold=0.5)
+        g.limits = HourlyLimits(self.folder / "bridge.db")
         g._media = InboundMedia(
             self_user_id=str(ME),
             download=g._download_media,

@@ -33,6 +33,7 @@ import uvicorn
 from opentelemetry import trace
 from opentelemetry.propagate import inject
 from opentelemetry.trace import SpanKind, StatusCode
+from pydantic import ValidationError
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware import Middleware
@@ -51,15 +52,22 @@ from instagram_mcp.client import (
 )
 from instagram_mcp.config import get_settings, setup_logging
 from instagram_mcp.ephemeral import sweep
-from instagram_mcp.errors import NO_ANSWER, ApiError, crashed, failure_of, refused
+from instagram_mcp.errors import NO_ANSWER, REFUSED, ApiError, crashed, failure_of, refused
 from instagram_mcp.event_log import EventLog
+from instagram_mcp.hourly_limits import HourlyLimits
 from instagram_mcp.http_telemetry import HttpServerTelemetry
 from instagram_mcp.marked_sends import MarkedSends, mark_from_headers
 from instagram_mcp.media import InboundMedia
 from instagram_mcp.models.api import (
+    ApproveRequest,
+    DoneAnswer,
+    FirstMessageAnswer,
+    FirstMessageRequest,
     HistoryAnswer,
     MessageRow,
     PersonRow,
+    ResolveAnswer,
+    ResolveRequest,
     SentAnswer,
     local_iso,
 )
@@ -85,7 +93,7 @@ from instagram_mcp.video import VIDEO_SUFFIXES, duration, frame_strip, has_audio
 
 if TYPE_CHECKING:
     import socket
-    from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+    from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
     from pathlib import Path
 
     from opentelemetry.trace import Span
@@ -188,6 +196,7 @@ class Gateway:
         self.sends = MarkedSends(
             SendLog(self.settings.instagram_state_db), new_token=self.client.new_send_token
         )
+        self.limits = HourlyLimits(self.settings.instagram_state_db)
         self.events = EventLog(self.settings.instagram_replay_events)
 
     # ── lifecycle ──────────────────────────────────────────────────────────
@@ -254,6 +263,7 @@ class Gateway:
         if self.seen_log is not None:
             self.seen_log.close()
         self.sends.close()
+        self.limits.close()
 
     # ── event fan-out (called on the MQTT reader thread) ───────────────────
 
@@ -608,8 +618,17 @@ def _sent_answer(sent: SentMessage | None) -> JSONResponse:
 
 async def _ask[T](call: Callable[..., T], *args: Any) -> T:
     """A call to Instagram on a worker thread; what goes wrong there becomes the answer."""
-    try:
+    with _failures_answered():
         return await run_in_threadpool(call, *args)
+
+
+@contextlib.contextmanager
+def _failures_answered() -> Iterator[None]:
+    """Turns what a call to Instagram raises into the answer to the request."""
+    try:
+        yield
+    except ApiError:
+        raise
     except Exception as exc:
         failure = failure_of(exc)
         logger.warning(
@@ -617,6 +636,16 @@ async def _ask[T](call: Callable[..., T], *args: Any) -> T:
             extra={"code": failure.code, "error_type": type(exc).__name__},
         )
         raise ApiError(*failure) from exc
+
+
+async def _body[M: BaseModel](request: Request, model: type[M]) -> M:
+    """A request body as its model."""
+    try:
+        return model.model_validate_json(await request.body())
+    except ValidationError as exc:
+        fields = sorted({str(error["loc"][0]) for error in exc.errors() if error["loc"]})
+        msg = f"missing or wrong: {', '.join(fields) or 'the JSON body'}"
+        raise ApiError(400, "bad_request", msg) from exc
 
 
 def _thread_id(value: Any) -> str:
@@ -732,6 +761,54 @@ async def send_voice(request: Request) -> JSONResponse:
         return _sent(message)
 
     return _sent_answer(await _send_to_thread(request, thread_id, call))
+
+
+async def resolve(request: Request) -> JSONResponse:
+    """The user id behind one handle."""
+    body = await _body(request, ResolveRequest)
+    g = gw()
+    g.limits.take("resolve")
+    account = await _ask(g.client.account_of, body.username)
+    return _model(ResolveAnswer(user_id=account.user_id, username=account.username))
+
+
+async def first_message(request: Request) -> JSONResponse:
+    """Send a text to one person, opening the chat when there is none."""
+    body = await _body(request, FirstMessageRequest)
+    mark = mark_from_headers(request.headers)
+    g = gw()
+
+    async def call() -> SentMessage | None:
+        size = len(body.text.encode())
+        write = g.client.write_to_user
+        return _sent(await _platform_send("text", size, write, body.user_id, body.text))
+
+    async def find(token: str) -> SentMessage | None:
+        found = g.client.find_sent_to_user
+        return _sent(await run_in_threadpool(found, body.user_id, token))
+
+    sent = g.sends.answered(mark)
+    if sent is None:
+        g.limits.take("first_message")
+        with _failures_answered():
+            sent = await (g.sends.send(mark, call, find) if mark else call())
+    if sent is None:
+        raise ApiError(*NO_ANSWER)
+    return _model(
+        FirstMessageAnswer(
+            message_id=sent.message_id, thread_id=sent.thread_id, timestamp=sent.sent_at
+        )
+    )
+
+
+async def approve(request: Request) -> JSONResponse:
+    """Accept one message request."""
+    body = await _body(request, ApproveRequest)
+    g = gw()
+    g.limits.take("approve")
+    if not await _ask(g.client.approve_request, body.thread_id):
+        raise ApiError(*REFUSED)
+    return _model(DoneAnswer())
 
 
 async def react(request: Request) -> JSONResponse:
@@ -1001,6 +1078,9 @@ def build_app() -> Starlette:
         Route("/send", send, methods=["POST"]),
         Route("/send_media", send_media, methods=["POST"]),
         Route("/send_voice", send_voice, methods=["POST"]),
+        Route("/resolve", resolve, methods=["POST"]),
+        Route("/first_message", first_message, methods=["POST"]),
+        Route("/approve", approve, methods=["POST"]),
         Route("/react", react, methods=["POST"]),
         Route("/mark_read", mark_read, methods=["POST"]),
         Route("/typing", typing, methods=["POST"]),

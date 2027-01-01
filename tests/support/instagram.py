@@ -11,6 +11,8 @@ import json
 import zlib
 from typing import TYPE_CHECKING, Any
 
+from instagrapi.exceptions import ClientNotFoundError
+
 from instagram_mcp.client import InstagramClient
 from instagram_mcp.mqtt.parser import parse_payload
 
@@ -23,6 +25,7 @@ if TYPE_CHECKING:
 ME = 1000
 HER = 2000
 THREAD = "340282366841700000000000000000000000077"
+NEW_THREAD = "340282366841700000000000000000000000088"
 START_US = 1_770_000_000_000_000
 FIRST_ID = 30_000_000_000_000_000_000_000_000_000_000_000
 
@@ -46,6 +49,8 @@ class FakeInstagram:
         self.threads: dict[str, list[dict[str, Any]]] = {THREAD: []}
         self.users = [user()]
         self.is_group = False
+        self.accounts = {"alex.m": HER}
+        self.shared_thread: str | None = None  # the one-to-one thread with HER
         self.page_size = 20
         self.before_answer: Callable[[dict[str, Any]], None] = lambda _item: None
         self.answer_with: Exception | None = None
@@ -86,16 +91,26 @@ class FakeInstagram:
     ) -> dict[str, Any]:
         """Answer one request."""
         self.requests.append((endpoint, dict(data or params or {})))
+        if endpoint == "direct_v2/threads/get_by_participants/":
+            return self._by_participants()
         if "/broadcast/" in endpoint:
             return self._broadcast(data or {})
         if self.answer_with is not None:
             raise self.answer_with
+        if endpoint.startswith("users/"):
+            return self._account(endpoint.split("/")[1])
+        if endpoint.endswith("/approve/"):
+            return {"status": "ok"}
         if endpoint.startswith("direct_v2/threads/"):
             return self._thread(endpoint.split("/")[2], params or {})
         raise AssertionError(endpoint)
 
     def _broadcast(self, data: dict[str, Any]) -> dict[str, Any]:
-        thread_id = str(json.loads(data["thread_ids"])[0])
+        if "recipient_users" in data:
+            assert json.loads(data["recipient_users"]) == [[HER]]
+            thread_id = self.shared_thread = NEW_THREAD
+        else:
+            thread_id = str(json.loads(data["thread_ids"])[0])
         fields = {"text": data.get("text"), "client_context": data["client_context"]}
         if "replied_to_item_id" in data:
             fields["replied_to_message"] = {"item_id": data["replied_to_item_id"]}
@@ -106,6 +121,17 @@ class FakeInstagram:
         keys = ("item_id", "client_context", "timestamp")
         payload = {key: item[key] for key in keys} | {"thread_id": thread_id}
         return {"status": "ok", "payload": payload}
+
+    def _by_participants(self) -> dict[str, Any]:
+        if self.shared_thread is None:
+            return {"users": [user()], "status": "ok"}
+        return {"thread": {"thread_id": self.shared_thread}, "users": [user()], "status": "ok"}
+
+    def _account(self, username: str) -> dict[str, Any]:
+        if username not in self.accounts:
+            raise ClientNotFoundError("User not found")
+        private = {"biography": "private words", "follower_count": 12}
+        return {"user": user(self.accounts[username], username) | private}
 
     def _thread(self, thread_id: str, params: dict[str, Any]) -> dict[str, Any]:
         newest_first = self.threads[thread_id][::-1]

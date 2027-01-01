@@ -66,7 +66,7 @@ class ApiError(Exception):
 
 
 NO_ANSWER = Failure(502, "no_answer", "Instagram gave no answer; a send may have gone out")
-_REFUSED = Failure(502, "refused", "Instagram refused it")
+REFUSED = Failure(502, "refused", "Instagram refused it")
 _LIMITED = Failure(429, "limited", "Instagram is limiting this account")
 _RATE_LIMIT_STATUSES = frozenset({429, 467})  # 467 is Instagram's own
 # The request may have arrived, but its answer didn't, or made no sense.
@@ -118,7 +118,7 @@ def failure_of(exc: Exception) -> Failure:
     status = exc.code if isinstance(exc.code, int) else 0
     if status in _RATE_LIMIT_STATUSES:
         return _LIMITED
-    return NO_ANSWER if status >= 500 else _REFUSED
+    return NO_ANSWER if status >= 500 else REFUSED
 
 
 def _answer(status: int, failure: Failure, headers: Mapping[str, str] | None) -> JSONResponse:

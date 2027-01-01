@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import TYPE_CHECKING, Annotated
 
-from pydantic import BaseModel, Field, PlainSerializer
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, PlainSerializer
 
 from instagram_mcp.models.schemas import Reaction
 
@@ -22,12 +22,64 @@ def local_iso(moment: datetime) -> str:
 LocalTime = Annotated[datetime, PlainSerializer(local_iso, return_type=str)]
 
 
+Id = Annotated[str, Field(pattern=r"^[0-9]{1,40}$")]
+
+
+def _bare_handle(value: object) -> object:
+    return value.strip().removeprefix("@").lower() if isinstance(value, str) else value
+
+
+class _Request(BaseModel):
+    """A request body; unknown fields are refused, so a list of people never slips by."""
+
+    model_config = ConfigDict(extra="forbid", coerce_numbers_to_str=True)
+
+
+class ResolveRequest(_Request):
+    """One handle to look up."""
+
+    username: Annotated[str, BeforeValidator(_bare_handle), Field(pattern=r"^[a-z0-9._]{1,30}$")]
+
+
+class ResolveAnswer(BaseModel):
+    """The account behind a handle; nothing else of the profile."""
+
+    success: bool = True
+    user_id: str
+    username: str
+
+
+class FirstMessageRequest(_Request):
+    """A text to one person there may be no chat with yet."""
+
+    user_id: Id
+    text: Annotated[str, Field(min_length=1)]
+
+
+class ApproveRequest(_Request):
+    """One message request to accept."""
+
+    thread_id: Id
+
+
+class DoneAnswer(BaseModel):
+    """Something that worked and has nothing more to say."""
+
+    success: bool = True
+
+
 class SentAnswer(BaseModel):
     """A message that went out."""
 
     success: bool = True
     message_id: str | None = Field(..., description="The new message's id")
     timestamp: LocalTime | None = Field(default=None, description="When Instagram took it")
+
+
+class FirstMessageAnswer(SentAnswer):
+    """A message that went out, and the chat it is in."""
+
+    thread_id: str | None
 
 
 class PersonRow(BaseModel):

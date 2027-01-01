@@ -19,6 +19,7 @@ some errors without a `code`.
 |---|---|---|---|
 | `bad_request` | 400 | Something in the request is missing or wrong | no |
 | `limited` | 429 | Instagram wants this account to slow down. Stop for a while | no |
+| `hourly_limit` | 429 | The bridge's own limit, see "One person at a time"; `Retry-After` has the seconds | no |
 | `signed_out` | 503 | Instagram wants this account to sign in again | no |
 | `not_allowed` | 403 | Instagram does not let this account write to them | no |
 | `not_found` | 404 | No such message, chat or account | no |
@@ -53,7 +54,7 @@ messages can't.
 
 ### `Idempotency-Key` and `X-Sent-By`
 
-All three take two optional headers. An empty one counts as absent; anything that breaks
+These three and `/first_message` take two optional headers. An empty one counts as absent; anything that breaks
 the rules is 400 `bad_request` and nothing is sent.
 
 | Header | | |
@@ -81,6 +82,28 @@ the event or the answer to the call comes first, and an event that arrives while
 got lost confirms the send. Should an event of the account's own come without a token, the
 bridge holds it for up to 5 seconds while a marked send into that chat is running, and then
 goes by the message id.
+
+## One person at a time
+
+Three routes for somebody the account has no chat with yet. Instagram blocks accounts over
+calls like these, so each takes exactly one person, and only a few are let through: every
+attempt counts, over a rolling hour, and a restart doesn't reset it. A field the route
+doesn't know is 400 `bad_request`. Nothing here searches, follows, or reads a profile or a
+follower list.
+
+| Route | Body | Answer | An hour |
+|---|---|---|---|
+| `POST /resolve` | `{"username": "alex.m"}`, with or without the @ | `{"success": true, "user_id": "2000", "username": "alex.m"}` | 10 |
+| `POST /first_message` | `{"user_id": "2000", "text": "hey"}` | `{"success": true, "message_id", "timestamp", "thread_id"}` | 5 |
+| `POST /approve` | `{"thread_id"}` of a chat in `GET /pending` | `{"success": true}` | 10 |
+
+- `/resolve` makes one request and gives the id and the handle, nothing else of the
+  profile. Keep the id: it stays when the handle changes.
+- `/first_message` uses the one-to-one chat when there is one already, and opens one
+  otherwise. It sends text only, since Instagram takes photos and voice messages only in an
+  existing chat. With an `Idempotency-Key` a retry finds its message again like on `/send`,
+  and a replayed answer doesn't count.
+- `not_allowed` means this person takes no messages from strangers.
 
 ## History
 
