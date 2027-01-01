@@ -175,8 +175,8 @@ the next page. It is `null` once the first message of the chat has been reached.
   stop for a while after a 429.
 
 `username` is the sender's full name when there is one (older clients rely on that).
-`handle` is the real handle; it is `null` for the account's own messages and for somebody
-who has left the group. `quoted_message_id` is the message this one replies to.
+`handle` is the real handle; it is `null` for the account's own messages, for somebody who
+has left the group and for a deleted account. `quoted_message_id` is the message this one replies to.
 `view_mode` is set on disappearing photos and videos (`media_type` `raven_media`): `once`,
 `replayable`, or `permanent` for one kept in the chat. `idempotency_key` and `sent_by` are
 there for a day after the send.
@@ -201,7 +201,10 @@ in the inbox.
   "cursor": null, "next_cursor": "QVFBb0..."}
 ```
 
-- `users` leaves out the account itself. Here `username` is the real handle.
+- `users` leaves out the account itself. Here `username` is the real handle, and empty for an
+  account that was deleted.
+- A chat the bridge can't read in full comes with what it could read: `users` without whom it
+  can't name, `is_group` by the number of people, `last_activity_at` `null`.
 - Somebody who looks for what is new since a time should not stop at the first older chat:
   Instagram can put pinned chats first. Stop after a page with nothing new on it.
 - A chat that gets a message while the pages are read moves to the top, so it can be missed

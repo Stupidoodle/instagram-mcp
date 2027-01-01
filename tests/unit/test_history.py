@@ -116,6 +116,40 @@ class TestPages:
         assert [m["text"] for m in rows] == ["after", None, "before"]
         assert (rows[1]["message_id"], rows[1]["media_type"]) == (broken["item_id"], "unknown")
 
+    @pytest.mark.parametrize(
+        "broken",
+        [{"text": ["new"]}, {"is_sent_by_viewer": "yes"}, {"item_type": {}}, {"reactions": 1}],
+    )
+    async def test_one_broken_field_costs_only_itself(
+        self, app: Bridge, broken: dict[str, Any]
+    ) -> None:
+        app.instagram.add(text="before")
+        item = app.instagram.add(text="here")
+        item |= broken
+        newest, before = (await _page(app))["messages"]
+        assert before["text"] == "before"
+        assert newest["message_id"] == item["item_id"]
+        assert newest["text"] == (None if "text" in broken else "here")
+
+    async def test_what_is_no_message_is_left_out(self, app: Bridge) -> None:
+        app.instagram.add(text="hi")
+        nonsense = [None, "x", {"item_id": "1"}, {"item_id": "2", "timestamp": "soon"}]
+        app.instagram.edit_page = lambda thread: thread["items"].extend(nonsense)
+        assert [m["text"] for m in (await _page(app))["messages"]] == ["hi"]
+
+    async def test_a_chat_that_can_only_be_read_in_part(self, app: Bridge) -> None:
+        app.instagram.add(text="hi")
+        app.instagram.edit_page = lambda thread: thread.update(muted=None)
+        page = await _page(app)
+        assert [u["username"] for u in page["users"]] == ["alex.m"]
+        assert [(m["text"], m["handle"]) for m in page["messages"]] == [("hi", "alex.m")]
+
+    async def test_a_deleted_account_has_no_handle(self, app: Bridge) -> None:
+        app.instagram.add(text="bye")
+        app.instagram.users[0]["username"] = None
+        (message,) = (await _page(app))["messages"]
+        assert (message["username"], message["handle"]) == ("Alex M", None)
+
     async def test_a_notice_keeps_its_words(self, app: Bridge) -> None:
         notice = {"description": "Alex M named the group"}
         app.instagram.add(item_type="action_log", action_log=notice)

@@ -58,6 +58,7 @@ src/instagram_mcp/
 ├── hourly_limits.py    # Built-in limits on look-ups, first messages and accepted requests
 ├── errors.py           # Error answers with a stable code
 ├── inbox.py            # The chat list, one page at a time
+├── thread_reader.py    # One chat as Instagram sent it, however broken
 ├── marked_sends.py     # Idempotency-Key and X-Sent-By: at most once, recognised on the stream
 ├── send_token.py       # Chooses the client_context a message is sent under
 ├── send_log.py         # The marked sends of the last day (SQLite, no text)

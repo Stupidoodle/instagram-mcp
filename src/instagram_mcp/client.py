@@ -91,11 +91,11 @@ def _convert_user(user: IGUser) -> ThreadUser:
         user: Instagrapi User or UserShort object.
 
     Returns:
-        ThreadUser: Converted user model.
+        ThreadUser: Converted user model; a deleted account has no username any more.
     """
     return ThreadUser(
         user_id=str(user.pk),
-        username=user.username,
+        username=user.username or "",
         full_name=user.full_name or "",
         profile_pic_url=str(user.profile_pic_url) if user.profile_pic_url else None,
         is_verified=getattr(user, "is_verified", False) or False,
@@ -216,7 +216,7 @@ def _convert_message(
     handle = None
     if users_by_id and user_id in users_by_id:
         sender = users_by_id[user_id]
-        handle = sender.username
+        handle = sender.username or None
         # Prefer full_name over username for display
         if sender.full_name:
             sender = ThreadUser(
@@ -677,7 +677,7 @@ class InstagramClient:
                 continue
             # Check usernames
             for user in t.users or []:
-                if query_lower in user.username.lower():
+                if query_lower in (user.username or "").lower():
                     matching.append(_convert_thread(t))
                     break
         return matching

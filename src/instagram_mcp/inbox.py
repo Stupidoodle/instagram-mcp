@@ -1,8 +1,8 @@
 """The list of chats, one page at a time, newest first.
 
-instagrapi pages too, but reads the newest messages of every chat along the way, and one it
-can't read would end the whole page. This asks the same endpoints with the same parameters
-and leaves the messages alone.
+instagrapi pages too, but reads the newest messages of every chat along the way, and one
+message or chat it can't read would end the whole page. This asks the same endpoints with the
+same parameters, leaves the messages alone and reads the chats one by one.
 """
 
 from __future__ import annotations
@@ -10,8 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-# By module, never by name: instagrapi_patches replaces functions in it.
-from instagrapi import extractors
+from instagram_mcp import thread_reader
 
 if TYPE_CHECKING:
     from instagrapi import Client
@@ -38,10 +37,11 @@ def page(client: Client, cursor: str | None = None, *, pending: bool = False) ->
         endpoint, params = "direct_v2/pending_inbox/", _pending_params(client, cursor)
     else:
         endpoint, params = "direct_v2/inbox/", _inbox_params(client, cursor)
-    raw = client.private_request(endpoint, params=params).get("inbox", {})
+    raw = client.private_request(endpoint, params=params)["inbox"]
     threads = [
-        extractors.extract_direct_thread({**thread, "items": []})
+        thread_reader.read(thread, thread_id)
         for thread in raw.get("threads", [])
+        if (thread_id := thread_reader.id_of(thread))
     ]
     older = raw.get("oldest_cursor")
     # The same cursor again would bring the same page again, for ever.

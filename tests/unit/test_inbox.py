@@ -10,7 +10,7 @@ from instagrapi import Client
 from instagrapi.exceptions import PleaseWaitFewMinutes
 
 from instagram_mcp import inbox
-from tests.support.instagram import START_US, THREAD
+from tests.support.instagram import START_US, THREAD, user
 
 if TYPE_CHECKING:
     from tests.support.bridge_app import Bridge
@@ -50,6 +50,45 @@ async def test_a_page_in_full_whatever_its_messages_are(app: Bridge) -> None:
         "unread": False,
     }
     assert page == {"threads": [chat], "cursor": None, "next_cursor": None}
+
+
+async def test_a_deleted_account_has_no_handle(app: Bridge) -> None:
+    app.instagram.users = [user() | {"username": None, "full_name": None}]
+    (chat,) = (await _page(app))["threads"]
+    assert chat["users"] == [{"user_id": "2000", "username": "", "full_name": ""}]
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        {"muted": None, "last_activity_at": "soon"},
+        {"admin_user_ids": None, "last_seen_at": None, "read_state": 1},
+        {"users": [user(), {"username": "no.id"}, None], "is_group": None, "thread_title": None},
+    ],
+)
+async def test_a_chat_nobody_can_read_does_not_stop_the_page(
+    app: Bridge, broken: dict[str, Any]
+) -> None:
+    app.instagram.threads = {"1": [], "2": [], "3": []}
+    app.instagram.edit_chat = lambda chat: chat["thread_id"] == "2" and chat.update(broken)
+    before, chat, after = (await _page(app))["threads"]
+    assert (before["thread_id"], chat["thread_id"], after["thread_id"]) == ("1", "2", "3")
+    assert chat["users"] == before["users"]
+    assert chat["is_group"] is ("is_group" in broken)  # more than one in it
+    assert chat["unread"] is ("read_state" in broken)
+    assert chat["thread_title"] == ("" if "thread_title" in broken else "Alex M")
+    assert (chat["last_activity_at"] is None) is ("last_activity_at" in broken)
+
+
+async def test_what_is_no_chat_is_left_out(app: Bridge) -> None:
+    app.instagram.edit_chat = lambda chat: chat.pop("thread_id")
+    assert (await _page(app))["threads"] == []
+
+
+async def test_an_answer_without_an_inbox_is_not_an_empty_one(app: Bridge) -> None:
+    app.gateway.client.client.private_request = lambda *_a, **_k: {"status": "ok"}
+    answer = await app.http.get("/inbox")
+    assert (answer.status_code, answer.json()["code"]) == (502, "no_answer")
 
 
 async def test_message_requests_are_listed_apart(app: Bridge) -> None:

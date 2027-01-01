@@ -17,8 +17,11 @@ from typing import TYPE_CHECKING, Any
 # By module, never by name: instagrapi_patches replaces functions in it.
 from instagrapi import extractors
 
+from instagram_mcp import thread_reader
+
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from types import UnionType
 
     from instagrapi.types import DirectMessage, DirectThread
 
@@ -33,16 +36,16 @@ SEARCH_PAGES = 5
 """How far back ``find`` looks."""
 
 _FIRST_PAGE_REACHED = "MINCURSOR"
-_BARE = (
-    "item_id",
-    "user_id",
-    "timestamp",
-    "item_type",
-    "is_sent_by_viewer",
-    "text",
-    "client_context",
-    "replied_to_message",
-)
+_BARE: dict[str, type | UnionType] = {
+    "item_id": str | int,
+    "user_id": str | int,
+    "timestamp": str | int,
+    "item_type": str,
+    "is_sent_by_viewer": bool,
+    "text": str,
+    "client_context": str,
+    "replied_to_message": dict,
+}
 
 
 @dataclass(frozen=True)
@@ -71,7 +74,7 @@ def page(request: Request, thread_id: str, cursor: str | None = None) -> Page:
         params["cursor"] = cursor
     raw = request(f"direct_v2/threads/{int(thread_id)}/", params=params)["thread"]
     items = raw["items"]
-    thread = extractors.extract_direct_thread({**raw, "items": []})
+    thread = thread_reader.read(raw, thread_id)
     thread.messages = [message for item in items if (message := _message(item, thread_id))]
     return Page(thread, _next_cursor(raw, cursor) if items else None)
 
@@ -100,9 +103,13 @@ def _next_cursor(raw: dict[str, Any], cursor: str | None) -> str | None:
     return str(older) if older and str(older) != cursor else None
 
 
-def _message(item: dict[str, Any], thread_id: str) -> DirectMessage | None:
-    """One message; None for what the app doesn't show either, or what has no id."""
-    if item.get("hide_in_thread") or not item.get("item_id") or not item.get("timestamp"):
+def _message(item: Any, thread_id: str) -> DirectMessage | None:
+    """One message; None for what the app doesn't show either, or what has no id or time."""
+    if not isinstance(item, dict) or item.get("hide_in_thread"):
+        return None
+    if not isinstance(item.get("item_id"), str | int) or not thread_reader.is_time(
+        item.get("timestamp")
+    ):
         return None
     data = {**item, "thread_id": thread_id}
     quoted = data.pop("replied_to_message", None)
@@ -125,7 +132,7 @@ def _message(item: dict[str, Any], thread_id: str) -> DirectMessage | None:
 
 def _bare(item: dict[str, Any]) -> dict[str, Any]:
     """A message without its contents; a link keeps its words and its token inside."""
-    bare = {name: item[name] for name in _BARE if name in item}
+    bare = {name: item[name] for name, kind in _BARE.items() if isinstance(item.get(name), kind)}
     link = item.get("link")
     if isinstance(link, dict):
         bare |= {name: bare.get(name) or link.get(name) for name in ("text", "client_context")}

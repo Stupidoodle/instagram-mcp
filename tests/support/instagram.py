@@ -56,6 +56,7 @@ class FakeInstagram:
         self.before_answer: Callable[[dict[str, Any]], None] = lambda _item: None
         self.answer_with: Exception | None = None
         self.edit_page: Callable[[dict[str, Any]], None] = lambda _thread: None
+        self.edit_chat: Callable[[dict[str, Any]], object] = lambda _thread: None  # in a list
         self._numbers = itertools.count(1)
 
     def client(self, folder: Path) -> InstagramClient:
@@ -141,8 +142,11 @@ class FakeInstagram:
         start = int(params.get("cursor", 0))
         end = start + self.page_size
         unreadable = {"item_id": "1"}  # instagrapi can't: no time, no sender, no kind
+        page = [_thread_json(self, chat, [unreadable], True) for chat in chats[start:end]]
+        for chat in page:
+            self.edit_chat(chat)
         return {
-            "threads": [_thread_json(self, chat, [unreadable], True) for chat in chats[start:end]],
+            "threads": page,
             "has_older": end < len(chats),
             "oldest_cursor": str(end),
         }
