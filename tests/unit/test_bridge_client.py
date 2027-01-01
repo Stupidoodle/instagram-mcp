@@ -55,7 +55,8 @@ ROUND_TRIP_EVENTS: list[Event] = [
         view_mode="once",
         media_path="/tmp/instagram-ephemeral/t1/i4.jpg",
     ),
-    MessageEvent("t1", "i6", 5, "hey", "text", 1, idempotency_key="key-1", sent_by="crm"),
+    MessageEvent("t1", "i6", 5, "hey", "text", 1, quoted_message_id="i5", sent_by="crm"),
+    MessageEvent("t1", "i7", 5, "hey", "text", 1, idempotency_key="key-1", sent_by="crm"),
     MessageEvent(
         "t1",
         "i5",

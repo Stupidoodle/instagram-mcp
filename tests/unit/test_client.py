@@ -10,6 +10,7 @@ import pytest
 from instagrapi import config as ig_config
 from instagrapi.exceptions import BadPassword, ChallengeRequired, TwoFactorRequired
 
+from instagram_mcp import history
 from instagram_mcp.client import (
     AuthenticationError,
     InstagramClient,
@@ -795,6 +796,16 @@ def _raven(mid: str, view_mode: str, url: str = "https://cdn/r/pic.jpg") -> Magi
 
 
 class TestChannelClientMethods:
+    @pytest.fixture(autouse=True)
+    def _chat(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """The messages a thread holds, for what looks one up."""
+        self.chat: list[MagicMock] = []
+
+        def find(_request: Any, _thread_id: str, message_id: str) -> MagicMock | None:
+            return next((m for m in self.chat if m.id == message_id), None)
+
+        monkeypatch.setattr(history, "find", find)
+
     def test_react_and_remove(self, instagram_client: InstagramClient) -> None:
         ig = instagram_client.client
         ig.direct_send_reaction.return_value = True
@@ -831,7 +842,7 @@ class TestChannelClientMethods:
         item.raw_xma["xma_media_share"][0]["serialized_content_ref"] = (
             '{"fetch_params": {"media_igid": "111"}}'
         )
-        instagram_client.client.direct_thread.return_value = MagicMock(messages=[item])
+        self.chat.append(item)
         media = MagicMock(
             caption_text="two pics",
             user=MagicMock(username="poster"),
@@ -862,7 +873,7 @@ class TestChannelClientMethods:
         self, instagram_client: InstagramClient, tmp_path: Path
     ) -> None:
         item = MagicMock(id="9", item_type="text", raw_xma=None)
-        instagram_client.client.direct_thread.return_value = MagicMock(messages=[item])
+        self.chat.append(item)
         with pytest.raises(InstagramClientError, match="isn't a shared reel"):
             instagram_client.open_share("1", "9", tmp_path)
 
@@ -876,10 +887,8 @@ class TestChannelClientMethods:
     def test_download_message_media(
         self, instagram_client: InstagramClient, tmp_path: Path
     ) -> None:
-        thread = MagicMock(
-            messages=[_ig_message("9", "media", thumbnail_url="https://cdn/x/photo.jpg")]
-        )
-        instagram_client.client.direct_thread.return_value = thread
+        photo = _ig_message("9", "media", thumbnail_url="https://cdn/x/photo.jpg")
+        self.chat.append(photo)
         response = MagicMock(content=b"jpeg", headers={"content-type": "image/jpeg"})
         with patch("instagram_mcp.client.httpx2.get", return_value=response) as get:
             path = instagram_client.download_message_media("123456789", "9", tmp_path / "media")
@@ -890,9 +899,7 @@ class TestChannelClientMethods:
     def test_keep_in_chat_downloads_like_a_photo(
         self, instagram_client: InstagramClient, tmp_path: Path
     ) -> None:
-        instagram_client.client.direct_thread.return_value = MagicMock(
-            messages=[_raven("9", "permanent")]
-        )
+        self.chat.append(_raven("9", "permanent"))
         response = MagicMock(content=b"jpeg", headers={"content-type": "image/jpeg"})
         with patch("instagram_mcp.client.httpx2.get", return_value=response) as get:
             path = instagram_client.download_message_media("123456789", "9", tmp_path / "media")
@@ -903,9 +910,7 @@ class TestChannelClientMethods:
         self, instagram_client: InstagramClient, tmp_path: Path
     ) -> None:
         instagram_client.PERMANENT_MEDIA = False
-        instagram_client.client.direct_thread.return_value = MagicMock(
-            messages=[_raven("9", "once")]
-        )
+        self.chat.append(_raven("9", "once"))
         response = MagicMock(content=b"jpeg", headers={"content-type": "image/jpeg"})
         with patch("instagram_mcp.client.httpx2.get", return_value=response):
             path = instagram_client.download_message_media(
@@ -921,7 +926,7 @@ class TestChannelClientMethods:
         item = _ig_message(
             "9", "video", video_url="https://cdn/v/clip.mp4?x=1", thumbnail_url="https://t"
         )
-        instagram_client.client.direct_thread.return_value = MagicMock(messages=[item])
+        self.chat.append(item)
         response = MagicMock(content=b"mp4", headers={})
         with patch("instagram_mcp.client.httpx2.get", return_value=response):
             path = instagram_client.download_message_media("1", "9", tmp_path)
@@ -930,7 +935,7 @@ class TestChannelClientMethods:
     @pytest.mark.parametrize(
         ("messages", "error"),
         [
-            ([], "not in the latest 50"),
+            ([], "not found in this thread"),
             ([_ig_message("9", "raven_media", thumbnail_url="https://t")], "view-once"),
             ([_ig_message("9", "text")], "no downloadable media"),
         ],
@@ -943,7 +948,7 @@ class TestChannelClientMethods:
         error: str,
     ) -> None:
         instagram_client.PERMANENT_MEDIA = False
-        instagram_client.client.direct_thread.return_value = MagicMock(messages=messages)
+        self.chat.extend(messages)
         with pytest.raises(InstagramClientError, match=error):
             instagram_client.download_message_media("1", "9", tmp_path)
 

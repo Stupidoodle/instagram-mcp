@@ -44,18 +44,25 @@ from instagram_mcp.client import (
     AuthenticationError,
     InstagramClient,
     InstagramClientError,
+    MessageNotFoundError,
     SessionError,
     save_url,
     share_downloads,
 )
 from instagram_mcp.config import get_settings, setup_logging
 from instagram_mcp.ephemeral import sweep
-from instagram_mcp.errors import NO_ANSWER, ApiError, crashed, refused
+from instagram_mcp.errors import NO_ANSWER, ApiError, crashed, failure_of, refused
 from instagram_mcp.event_log import EventLog
 from instagram_mcp.http_telemetry import HttpServerTelemetry
 from instagram_mcp.marked_sends import MarkedSends, mark_from_headers
 from instagram_mcp.media import InboundMedia
-from instagram_mcp.models.api import SentAnswer
+from instagram_mcp.models.api import (
+    HistoryAnswer,
+    MessageRow,
+    PersonRow,
+    SentAnswer,
+    local_iso,
+)
 from instagram_mcp.mqtt.events import (
     Event,
     MessageEvent,
@@ -79,7 +86,6 @@ from instagram_mcp.video import VIDEO_SUFFIXES, duration, frame_strip, has_audio
 if TYPE_CHECKING:
     import socket
     from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
-    from datetime import datetime
     from pathlib import Path
 
     from opentelemetry.trace import Span
@@ -122,6 +128,7 @@ def event_to_dict(event: Event) -> dict[str, Any] | None:  # noqa: PLR0911
             "transcript": event.transcript,
             "media_error": event.media_error,
             "view_mode": event.view_mode,
+            "quoted_message_id": event.quoted_message_id,
             "idempotency_key": event.idempotency_key,
             "sent_by": event.sent_by,
         }
@@ -596,8 +603,28 @@ def _sent_answer(sent: SentMessage | None) -> JSONResponse:
     """The answer to a send; an unconfirmed one is an error."""
     if sent is None:
         raise ApiError(NO_ANSWER.status, NO_ANSWER.code, "not confirmed")
-    at = sent.sent_at.astimezone() if sent.sent_at else None
-    return _model(SentAnswer(message_id=sent.message_id, timestamp=at))
+    return _model(SentAnswer(message_id=sent.message_id, timestamp=sent.sent_at))
+
+
+async def _ask[T](call: Callable[..., T], *args: Any) -> T:
+    """A call to Instagram on a worker thread; what goes wrong there becomes the answer."""
+    try:
+        return await run_in_threadpool(call, *args)
+    except Exception as exc:
+        failure = failure_of(exc)
+        logger.warning(
+            "A call to Instagram failed",
+            extra={"code": failure.code, "error_type": type(exc).__name__},
+        )
+        raise ApiError(*failure) from exc
+
+
+def _thread_id(value: Any) -> str:
+    """A thread id from a request; it goes into paths, so only digits will do."""
+    thread_id = str(value or "")
+    if not (thread_id.isascii() and thread_id.isdigit()):
+        raise ApiError(400, "bad_request", "thread_id required")
+    return thread_id
 
 
 def _model(answer: BaseModel) -> JSONResponse:
@@ -639,12 +666,15 @@ async def send(request: Request) -> JSONResponse:
     if not thread_id or not text:
         raise ApiError(400, "bad_request", "thread_id and text required")
     size = len(str(text).encode())
+    quoted = str(body.get("quoted_message_id") or "") or None
 
     async def call() -> SentMessage | None:
         reply = gw().client.reply_to_thread
-        message = await _platform_send(
-            "text", size, reply, thread_id=thread_id, text=text, reply_thread=thread_id
-        )
+        what = {"thread_id": thread_id, "text": text, "quoted_message_id": quoted}
+        try:
+            message = await _platform_send("text", size, reply, reply_thread=thread_id, **what)
+        except MessageNotFoundError as exc:
+            raise ApiError(404, "not_found", "the quoted message is not in this chat") from exc
         return _sent(message)
 
     return _sent_answer(await _send_to_thread(request, thread_id, call))
@@ -812,11 +842,6 @@ async def download(request: Request) -> JSONResponse:
     return JSONResponse({"success": True, "path": str(path.resolve())})
 
 
-def local_iso(moment: datetime) -> str:
-    """Local time with its offset; instagrapi's naive times are already host-local."""
-    return moment.astimezone().isoformat()
-
-
 def _thread_json(thread: Any) -> dict[str, Any]:
     """Serialize a thread to the bridge's JSON shape."""
     users = [
@@ -849,23 +874,14 @@ async def search(request: Request) -> JSONResponse:
     return JSONResponse({"threads": [_thread_json(t) for t in result]})
 
 
-def _msg_json(m: Any) -> dict[str, Any]:
-    """Serialize a message to the bridge's JSON shape."""
-    return {
-        "message_id": m.message_id,
-        "user_id": m.sender.user_id,
-        "username": m.sender.username,
-        "text": m.content.text,
-        "media_type": m.content.media_type.value,
-        "media_url": m.content.media_url,
-        "link_url": m.content.link_url,
-        "link_title": m.content.link_title,
-        "share": m.content.share.to_dict() if m.content.share else None,
-        "timestamp": local_iso(m.timestamp),
-        "is_from_me": m.is_sent_by_viewer,
-        "seen_since": m.seen_since,
-        "reactions": [{"user_id": r.user_id, "emoji": r.emoji} for r in m.reactions],
-    }
+def _message_rows(messages: Sequence[DirectMessage]) -> list[MessageRow]:
+    """Messages as the history routes give them, with the marks of the sends they came from."""
+    sends = gw().sends
+    return [MessageRow.of(message, sends.mark_of(message)) for message in messages]
+
+
+def _messages_json(messages: Sequence[DirectMessage]) -> list[dict[str, Any]]:
+    return [row.model_dump(mode="json") for row in _message_rows(messages)]
 
 
 async def messages(request: Request) -> JSONResponse:
@@ -875,7 +891,25 @@ async def messages(request: Request) -> JSONResponse:
     if not thread_id:
         return JSONResponse({"error": "thread_id required"}, status_code=400)
     result = await run_in_threadpool(gw().client.get_messages, thread_id, amount)
-    return JSONResponse({"thread_id": thread_id, "messages": [_msg_json(m) for m in result]})
+    return JSONResponse({"thread_id": thread_id, "messages": _messages_json(result)})
+
+
+async def history(request: Request) -> JSONResponse:
+    """One page of a thread's messages, from a cursor on."""
+    thread_id = _thread_id(request.query_params.get("thread_id"))
+    cursor = request.query_params.get("cursor") or None
+    page = await _ask(gw().client.get_history, thread_id, cursor)
+    users = [PersonRow.model_validate(u.model_dump()) for u in page.thread.users]
+    return _model(
+        HistoryAnswer(
+            thread_id=thread_id,
+            is_group=page.thread.is_group,
+            users=users,
+            messages=_message_rows(page.thread.messages),
+            cursor=cursor,
+            next_cursor=page.next_cursor,
+        )
+    )
 
 
 async def thread(request: Request) -> JSONResponse:
@@ -886,7 +920,7 @@ async def thread(request: Request) -> JSONResponse:
         return JSONResponse({"error": "thread_id required"}, status_code=400)
     t = await run_in_threadpool(gw().client.get_thread, thread_id, amount)
     data = _thread_json(t)
-    data["messages"] = [_msg_json(m) for m in (t.messages or [])]
+    data["messages"] = _messages_json(t.messages)
     return JSONResponse(data)
 
 
@@ -979,6 +1013,7 @@ def build_app() -> Starlette:
         Route("/thread", thread),
         Route("/thread_search", search),
         Route("/messages", messages),
+        Route("/history", history),
         Route("/pending", pending),
         Route("/hide", hide, methods=["POST"]),
         Route("/mark_unread", mark_unread, methods=["POST"]),

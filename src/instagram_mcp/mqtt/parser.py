@@ -315,8 +315,16 @@ def _parse_message(
         link_title=link_title,
         share=share_from_item(value),
         view_mode=view_mode,
+        quoted_message_id=_quoted_message_id(value),
         client_context=str(client_context) if client_context else None,
     )
+
+
+def _quoted_message_id(value: dict[str, Any]) -> str | None:
+    """The id of the message this one replies to."""
+    quoted = value.get("replied_to_message")
+    item_id = quoted.get("item_id") if isinstance(quoted, dict) else None
+    return str(item_id) if item_id else None
 
 
 def _parse_unsend(thread_id: str, item_id: str, value_str: str) -> UnsendEvent | None:

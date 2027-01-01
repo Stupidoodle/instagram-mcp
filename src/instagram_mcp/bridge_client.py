@@ -86,6 +86,7 @@ def event_from_dict(d: dict[str, Any]) -> Event | None:  # noqa: PLR0911
                 transcript=d.get("transcript"),
                 media_error=d.get("media_error"),
                 view_mode=d.get("view_mode"),
+                quoted_message_id=d.get("quoted_message_id"),
                 idempotency_key=d.get("idempotency_key"),
                 sent_by=d.get("sent_by"),
             )

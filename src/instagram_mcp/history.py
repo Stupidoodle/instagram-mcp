@@ -1,0 +1,127 @@
+"""A chat's history, one page at a time, back to its first message.
+
+instagrapi pages too, but always from the newest message on and without handing out the
+cursor, so an import could never go on where it stopped. This asks the same endpoint with
+the same parameters and keeps the cursor. Messages are read one by one: one that
+instagrapi can't read (a kind Instagram just added) comes back without its contents
+instead of ending the page.
+"""
+
+from __future__ import annotations
+
+import copy
+import logging
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
+
+from instagrapi.extractors import extract_direct_message, extract_direct_thread
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from instagrapi.types import DirectMessage, DirectThread
+
+    type Request = Callable[..., dict[str, Any]]
+
+logger = logging.getLogger("instagram_mcp.history")
+
+PAGE = 20
+"""Messages per request; what the app and instagrapi ask for."""
+
+SEARCH_PAGES = 5
+"""How far back ``find`` looks."""
+
+_FIRST_PAGE_REACHED = "MINCURSOR"
+_BARE = (
+    "item_id",
+    "user_id",
+    "timestamp",
+    "item_type",
+    "is_sent_by_viewer",
+    "text",
+    "client_context",
+    "replied_to_message",
+)
+
+
+@dataclass(frozen=True)
+class Page:
+    """Some messages of a chat, newest first."""
+
+    thread: DirectThread
+    next_cursor: str | None  # where the older ones start; None at the first message
+
+
+def page(request: Request, thread_id: str, cursor: str | None = None) -> Page:
+    """One page of a chat.
+
+    Args:
+        request: instagrapi's ``private_request``, or something around it.
+        thread_id: ID of the thread.
+        cursor: The ``next_cursor`` of the page before; None starts at the newest.
+    """
+    params = {
+        "visual_message_return_type": "unseen",
+        "direction": "older",
+        "seq_id": "40065",
+        "limit": str(PAGE),
+    }
+    if cursor:
+        params["cursor"] = cursor
+    raw = request(f"direct_v2/threads/{int(thread_id)}/", params=params)["thread"]
+    items = raw["items"]
+    thread = extract_direct_thread({**raw, "items": []})
+    thread.messages = [message for item in items if (message := _message(item, thread_id))]
+    return Page(thread, _next_cursor(raw, cursor) if items else None)
+
+
+def find(request: Request, thread_id: str, message_id: str) -> DirectMessage | None:
+    """A message among the newest 100 of a chat."""
+    cursor = None
+    for _ in range(SEARCH_PAGES):
+        found = page(request, thread_id, cursor)
+        for message in found.thread.messages:
+            if message.id == message_id:
+                return message
+        cursor = found.next_cursor
+        if cursor is None or any(_is_older(m.id, message_id) for m in found.thread.messages):
+            return None
+    return None
+
+
+def _next_cursor(raw: dict[str, Any], cursor: str | None) -> str | None:
+    """Where the next page starts, or None when this one holds the first message."""
+    older = raw.get("oldest_cursor")
+    if raw.get("has_older") is False or raw.get("prev_cursor") == _FIRST_PAGE_REACHED:
+        return None
+    # The same cursor again would bring the same page again, for ever.
+    return str(older) if older and str(older) != cursor else None
+
+
+def _message(item: dict[str, Any], thread_id: str) -> DirectMessage | None:
+    """One message; None for what the app doesn't show either, or what has no id."""
+    if item.get("hide_in_thread") or not item.get("item_id") or not item.get("timestamp"):
+        return None
+    data = {**item, "thread_id": thread_id}
+    quoted = data.pop("replied_to_message", None)
+    if isinstance(quoted, dict) and quoted.get("item_id"):
+        # Only its id is used, and instagrapi can't read every quoted message.
+        data["replied_to_message"] = {
+            "item_id": str(quoted["item_id"]),
+            "user_id": quoted.get("user_id", ""),
+            "timestamp": quoted.get("timestamp") or item["timestamp"],
+        }
+    try:
+        return extract_direct_message(copy.deepcopy(data))
+    except Exception as exc:
+        logger.warning(
+            "A message could not be read in full",
+            extra={"item_type": str(item.get("item_type")), "error_type": type(exc).__name__},
+        )
+        bare = {name: data[name] for name in _BARE if name in data}
+        return extract_direct_message({**bare, "thread_id": thread_id})
+
+
+def _is_older(message_id: str, than: str) -> bool:
+    """Whether one message id comes before another: they grow over time."""
+    return message_id.isdigit() and than.isdigit() and int(message_id) < int(than)

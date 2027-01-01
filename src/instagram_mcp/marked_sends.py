@@ -23,6 +23,7 @@ from instagram_mcp.send_token import sending_as
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 
+    from instagram_mcp.models.schemas import DirectMessage
     from instagram_mcp.mqtt.events import MessageEvent
     from instagram_mcp.send_log import SendLog
 
@@ -131,6 +132,13 @@ class MarkedSends:
         return dataclasses.replace(
             event, idempotency_key=entry.mark.idempotency_key, sent_by=entry.mark.sent_by
         )
+
+    def mark_of(self, message: DirectMessage) -> SendMark:
+        """The marks of a message from the history, as long as its send is remembered."""
+        found = message.is_sent_by_viewer and self._log.match(
+            message.client_context, message.message_id
+        )
+        return found.mark if found else SendMark()
 
     async def _run(
         self,

@@ -36,6 +36,8 @@ from instagrapi.exceptions import (
 )
 from starlette.responses import JSONResponse
 
+from instagram_mcp.client import MessageNotFoundError
+
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
@@ -63,7 +65,7 @@ class ApiError(Exception):
         self.headers = headers
 
 
-NO_ANSWER = Failure(502, "no_answer", "Instagram did not confirm it; it may have gone through")
+NO_ANSWER = Failure(502, "no_answer", "Instagram gave no answer; a send may have gone out")
 _REFUSED = Failure(502, "refused", "Instagram refused it")
 _LIMITED = Failure(429, "limited", "Instagram is limiting this account")
 _RATE_LIMIT_STATUSES = frozenset({429, 467})  # 467 is Instagram's own
@@ -100,6 +102,7 @@ _KNOWN: tuple[tuple[tuple[type[Exception], ...], Failure], ...] = (
         (DirectMessageRequestsDisabled, InvalidTargetUser, PrivateAccount),
         Failure(403, "not_allowed", "Instagram does not let this account write to them"),
     ),
+    ((MessageNotFoundError,), Failure(404, "not_found", "no such message in this chat")),
     ((ClientNotFoundError, NotFoundError), Failure(404, "not_found", "Instagram has no such item")),
     ((CalledProcessError,), Failure(415, "unsupported_media", "the file could not be converted")),
 )

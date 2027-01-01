@@ -33,7 +33,7 @@ before; the `code` is the same.
 
 | Route | Body |
 |---|---|
-| `POST /send` | `{"thread_id", "text"}` |
+| `POST /send` | `{"thread_id", "text", "quoted_message_id"}`, the last one optional |
 | `POST /send_media` | `{"thread_id", "path", "kind": "photo" or "video", "view_mode": "once" or "replayable"}`, the last two optional |
 | `POST /send_voice` | `{"thread_id", "path"}` |
 
@@ -45,6 +45,11 @@ Each answers
 
 A view-once or replayable send has no `timestamp`, and now and then no `message_id` (both
 `null`): Instagram's answer doesn't always name the message. Its event does.
+
+`quoted_message_id` makes the text a reply to that message, shown above it. It is looked
+for among the newest 100 messages of the chat; when it isn't there the answer is 404
+`not_found` and nothing is sent. Only text can reply to a message: photos, videos and voice
+messages can't.
 
 ### `Idempotency-Key` and `X-Sent-By`
 
@@ -77,6 +82,47 @@ got lost confirms the send. Should an event of the account's own come without a 
 bridge holds it for up to 5 seconds while a marked send into that chat is running, and then
 goes by the message id.
 
+## History
+
+### `GET /history?thread_id=&cursor=`
+
+One page of a chat, newest message first, up to 20 messages. Without `cursor` it starts at
+the newest message. `next_cursor` is where the older ones start: pass it as `cursor` to get
+the next page. It is `null` once the first message of the chat has been reached.
+
+```json
+{"thread_id": "340282366841700000000000000000000000001", "is_group": false,
+  "users": [{"user_id": "2000", "username": "alex.m", "full_name": "Alex M"}],
+  "messages": [
+    {"message_id": "30000000000000000000000000000000002", "user_id": "2000",
+      "username": "Alex M", "text": "yes", "media_type": "text", "media_url": null,
+      "link_url": null, "link_title": null, "share": null,
+      "timestamp": "2026-11-14T18:00:00+01:00", "is_from_me": false, "seen_since": null,
+      "reactions": [{"user_id": "1000", "emoji": "❤️"}],
+      "quoted_message_id": "30000000000000000000000000000000001", "view_mode": null,
+      "idempotency_key": null, "sent_by": null}],
+  "cursor": null, "next_cursor": "30000000000000000000000000000000002"}
+```
+
+- An import writes down the last `next_cursor` it has dealt with and goes on from there, also
+  after a restart. A cursor is Instagram's own: pass it on as it is and read nothing into it.
+- Messages that arrive in the meantime never move a page that starts at a cursor. Still,
+  store by `message_id`, so a page read twice does no harm.
+- Times are to the second here, and to the microsecond in events. Within a chat, go by the
+  order of the page or by `message_id`, which grows over time.
+- A page can hold fewer than 20 messages, even none, and still have a `next_cursor`: what
+  the app doesn't show is left out. A message the bridge can't read comes without its
+  contents instead of ending the page.
+- A rate limit is passed on at once as 429 `limited`. Leave some seconds between pages, and
+  stop for a while after a 429.
+
+`quoted_message_id` is the message this one replies to. `view_mode` is set on disappearing
+photos and videos (`media_type` `raven_media`): `once`, `replayable`, or `permanent` for one
+kept in the chat. `idempotency_key` and `sent_by` are there for a day after the send.
+
+`GET /messages` and `GET /thread` (`?thread_id=&amount=`) give the newest messages with the
+same fields.
+
 ## Events
 
 `GET /events` is a stream of server-sent events. Each `data` line is one JSON object with a
@@ -91,11 +137,11 @@ in `hello` says that not everything could be replayed. Fields may be added at an
   "item_id": "30000000000000000000000000000000001", "user_id": "1000", "text": "hi",
   "item_type": "text", "timestamp": 1770000000000000, "edited": false,
   "link_url": null, "link_title": null, "share": null, "media_path": null,
-  "transcript": null, "media_error": null, "view_mode": null,
+  "transcript": null, "media_error": null, "view_mode": null, "quoted_message_id": null,
   "idempotency_key": "4b1c", "sent_by": "crm"}
 ```
 
-`timestamp` is in microseconds. Messages of the account itself arrive too, from the phone
+`timestamp` is in microseconds. `quoted_message_id` is the message this one replies to. Messages of the account itself arrive too, from the phone
 and from this API alike. `idempotency_key` and `sent_by` are set on those sent through this
 API with the headers above and `null` on all others, so an own message with neither was
 written on the phone, or by a client that sends no headers. An edit (`"edited": true`)

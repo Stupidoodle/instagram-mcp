@@ -25,11 +25,12 @@ from instagrapi.exceptions import (
     TwoFactorRequired,
 )
 
-from instagram_mcp import instagrapi_patches, send_token
+from instagram_mcp import history, instagrapi_patches, send_token
 from instagram_mcp.links import unwrap_link
 from instagram_mcp.models.schemas import (
     DirectMessage,
     DirectThread,
+    HistoryPage,
     MediaType,
     MessageContent,
     Reaction,
@@ -59,6 +60,10 @@ class AuthenticationError(InstagramClientError):
 
 class SessionError(InstagramClientError):
     """Raised when session operations fail."""
+
+
+class MessageNotFoundError(InstagramClientError):
+    """Raised when a message isn't where it was looked for."""
 
 
 def _convert_user(user: IGUser) -> ThreadUser:
@@ -146,6 +151,18 @@ def _message_content(msg: IGDirectMessage) -> MessageContent:
     )
 
 
+def _quoted_message_id(msg: IGDirectMessage) -> str | None:
+    """The message this one replies to."""
+    quoted = getattr(getattr(msg, "reply", None), "id", None)
+    return quoted if isinstance(quoted, str) and quoted else None
+
+
+def _view_mode(msg: IGDirectMessage) -> str | None:
+    """How a disappearing photo or video may be seen: once, replayable or permanent."""
+    mode = getattr(getattr(msg, "visual_media", None), "view_mode", None)
+    return mode if isinstance(mode, str) and mode else None
+
+
 def _client_context(msg: IGDirectMessage) -> str | None:
     """The token a message was sent under, when it carries one (a link keeps its own)."""
     link = getattr(msg, "link", None)
@@ -225,6 +242,8 @@ def _convert_message(
     return DirectMessage(
         message_id=str(msg.id),
         client_context=_client_context(msg),
+        quoted_message_id=_quoted_message_id(msg),
+        view_mode=_view_mode(msg),
         thread_id=thread_id,
         sender=sender,
         content=content,
@@ -716,17 +735,30 @@ class InstagramClient:
             return _convert_message(result, tid)
         return None
 
-    def reply_to_thread(self, thread_id: str, text: str) -> DirectMessage | None:
-        """Reply to an existing thread.
+    def reply_to_thread(
+        self, thread_id: str, text: str, quoted_message_id: str | None = None
+    ) -> DirectMessage | None:
+        """Write into an existing thread.
 
         Args:
             thread_id: ID of the thread to reply to.
             text: Message text.
+            quoted_message_id: A message of that thread to answer, shown above the text.
 
         Returns:
             DirectMessage: The sent message, or None if failed.
+
+        Raises:
+            MessageNotFoundError: If the message to answer isn't found; nothing is sent.
         """
-        result = self.client.direct_answer(thread_id=int(thread_id), text=text)
+        if quoted_message_id is None:
+            result = self.client.direct_answer(thread_id=int(thread_id), text=text)
+        else:
+            quoted = self._find_message(thread_id, quoted_message_id)
+            quoted.client_context = _client_context(quoted)
+            result = self.client.direct_send(
+                text, thread_ids=[int(thread_id)], reply_to_message=quoted
+            )
         if result:
             return _convert_message(result, thread_id)
         return None
@@ -755,6 +787,24 @@ class InstagramClient:
             _convert_message(msg, thread_id, users_by_id, last_seen_at, viewer_id)
             for msg in messages
         ]
+
+    def get_history(self, thread_id: str, cursor: str | None = None) -> HistoryPage:
+        """One page of a thread's history, newest first.
+
+        A rate limit is raised at once, not waited out: whoever reads a whole history has
+        to slow down.
+
+        Args:
+            thread_id: ID of the thread.
+            cursor: The next_cursor of the page before; None starts at the newest.
+
+        Returns:
+            HistoryPage: The thread with the page's messages, and where the next one starts.
+        """
+        page = history.page(self.client.private_request, thread_id, cursor)
+        viewer_id = str(self.client.user_id) if self.client.user_id else None
+        thread = _convert_thread(page.thread, include_messages=True, viewer_id=viewer_id)
+        return HistoryPage(thread=thread, next_cursor=page.next_cursor)
 
     def get_seq_id(self) -> int:
         """Get the Iris sequence ID for MQTT subscription.
@@ -888,14 +938,12 @@ class InstagramClient:
         return _with_media(share, media), files
 
     def _find_message(self, thread_id: str, message_id: str) -> IGDirectMessage:
-        """A message among the latest 50 of its thread."""
-        thread = self._retry_on_rate_limit(
-            self.client.direct_thread, thread_id=int(thread_id), amount=50
-        )
-        item = next((m for m in thread.messages or [] if str(m.id) == message_id), None)
+        """A message among the latest 100 of its thread."""
+        request = self.client.private_request
+        item = self._retry_on_rate_limit(history.find, request, thread_id, message_id)
         if item is None:
-            msg = f"message {message_id} not in the latest 50 of this thread"
-            raise InstagramClientError(msg)
+            msg = f"message {message_id} not found in this thread"
+            raise MessageNotFoundError(msg)
         return item
 
     def download_message_media(

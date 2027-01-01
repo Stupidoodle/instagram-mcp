@@ -51,6 +51,7 @@ src/instagram_mcp/
 ├── client.py           # Instagram client wrapper
 ├── config.py           # Configuration management
 ├── bridge.py           # HTTP bridge: the one login, event stream, routes (docs/bridge-api.md)
+├── history.py          # A chat's messages page by page, with a cursor
 ├── errors.py           # Error answers with a stable code
 ├── marked_sends.py     # Idempotency-Key and X-Sent-By: at most once, recognised on the stream
 ├── send_token.py       # Chooses the client_context a message is sent under

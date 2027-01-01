@@ -49,6 +49,7 @@ class FakeInstagram:
         self.page_size = 20
         self.before_answer: Callable[[dict[str, Any]], None] = lambda _item: None
         self.answer_with: Exception | None = None
+        self.edit_page: Callable[[dict[str, Any]], None] = lambda _thread: None
         self._numbers = itertools.count(1)
 
     def client(self, folder: Path) -> InstagramClient:
@@ -84,21 +85,21 @@ class FakeInstagram:
         **_kwargs: Any,
     ) -> dict[str, Any]:
         """Answer one request."""
-        self.requests.append((endpoint, data or params or {}))
+        self.requests.append((endpoint, dict(data or params or {})))
         if "/broadcast/" in endpoint:
             return self._broadcast(data or {})
+        if self.answer_with is not None:
+            raise self.answer_with
         if endpoint.startswith("direct_v2/threads/"):
             return self._thread(endpoint.split("/")[2], params or {})
         raise AssertionError(endpoint)
 
     def _broadcast(self, data: dict[str, Any]) -> dict[str, Any]:
         thread_id = str(json.loads(data["thread_ids"])[0])
-        item = self.add(
-            sender=ME,
-            thread_id=thread_id,
-            text=data.get("text"),
-            client_context=data["client_context"],
-        )
+        fields = {"text": data.get("text"), "client_context": data["client_context"]}
+        if "replied_to_item_id" in data:
+            fields["replied_to_message"] = {"item_id": data["replied_to_item_id"]}
+        item = self.add(sender=ME, thread_id=thread_id, **fields)
         self.before_answer(item)
         if self.answer_with is not None:
             raise self.answer_with
@@ -111,7 +112,9 @@ class FakeInstagram:
         cursor = params.get("cursor")
         older = [i for i in newest_first if cursor is None or int(i["item_id"]) < int(cursor)]
         page, rest = older[: self.page_size], older[self.page_size :]
-        return {"thread": _thread_json(self, thread_id, page, bool(rest))}
+        thread = _thread_json(self, thread_id, page, bool(rest))
+        self.edit_page(thread)
+        return {"thread": thread}
 
 
 def _thread_json(

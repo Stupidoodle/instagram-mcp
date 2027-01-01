@@ -13,8 +13,10 @@ import pytest
 import uvicorn
 
 from instagram_mcp import bridge
-from instagram_mcp.bridge import Gateway, _msg_json, _thread_json, event_stream, event_to_dict
+from instagram_mcp.bridge import Gateway, _thread_json, event_stream, event_to_dict
 from instagram_mcp.client import InstagramClientError
+from instagram_mcp.models.api import MessageRow
+from instagram_mcp.models.schemas import Reaction
 from instagram_mcp.mqtt.events import (
     Event,
     MessageEvent,
@@ -24,6 +26,7 @@ from instagram_mcp.mqtt.events import (
     TypingEvent,
     UnsendEvent,
 )
+from instagram_mcp.send_log import SendMark
 from instagram_mcp.shares import Share
 
 if TYPE_CHECKING:
@@ -49,6 +52,7 @@ class TestEventToDict:
             "transcript": None,
             "media_error": None,
             "view_mode": None,
+            "quoted_message_id": None,
             "idempotency_key": None,
             "sent_by": None,
         }
@@ -145,9 +149,11 @@ class TestJsonSerializers:
             timestamp=datetime(2024, 1, 15, 10, 30, 0),
             is_sent_by_viewer=True,
             seen_since=5,
-            reactions=[SimpleNamespace(user_id="2", emoji="🩷")],
+            reactions=[Reaction(user_id="2", emoji="🩷")],
+            quoted_message_id="m0",
+            view_mode=None,
         )
-        data = _msg_json(msg)
+        data = MessageRow.of(msg, SendMark(sent_by="crm")).model_dump(mode="json")
         assert data == {
             "message_id": "m1",
             "user_id": "1",
@@ -162,6 +168,10 @@ class TestJsonSerializers:
             "is_from_me": True,
             "seen_since": 5,
             "reactions": [{"user_id": "2", "emoji": "🩷"}],
+            "quoted_message_id": "m0",
+            "view_mode": None,
+            "idempotency_key": None,
+            "sent_by": "crm",
         }
 
 

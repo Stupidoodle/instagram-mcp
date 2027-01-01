@@ -86,6 +86,8 @@ class DirectMessage(BaseModel):
         timestamp: When the message was sent.
         is_sent_by_viewer: Whether the authenticated user sent this message.
         client_context: The token its sender made up for it.
+        quoted_message_id: The message this one replies to.
+        view_mode: How a disappearing photo or video may be seen.
     """
 
     message_id: str = Field(..., description="Unique message ID")
@@ -100,6 +102,10 @@ class DirectMessage(BaseModel):
     )
     reactions: list[Reaction] = Field(default_factory=list, description="Reactions on it")
     client_context: str | None = Field(default=None, description="Token it was sent under")
+    quoted_message_id: str | None = Field(default=None, description="The message it replies to")
+    view_mode: str | None = Field(
+        default=None, description="once, replayable or permanent, for a disappearing photo or video"
+    )
 
 
 class DirectThread(BaseModel):
@@ -126,3 +132,15 @@ class DirectThread(BaseModel):
     unread: bool = Field(default=False, description="Whether there are unread messages")
     message_count: int = Field(default=0, description="Number of messages")
     messages: list[DirectMessage] = Field(default_factory=list, description="Messages in thread")
+
+
+class HistoryPage(BaseModel):
+    """One page of a thread's history.
+
+    Attributes:
+        thread: The thread, with the page's messages, newest first.
+        next_cursor: Where the older messages start; None at the thread's first message.
+    """
+
+    thread: DirectThread = Field(..., description="The thread with the page's messages")
+    next_cursor: str | None = Field(default=None, description="Where the next page starts")
