@@ -14,7 +14,8 @@ import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from instagrapi.extractors import extract_direct_message, extract_direct_thread
+# By module, never by name: instagrapi_patches replaces functions in it.
+from instagrapi import extractors
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -70,7 +71,7 @@ def page(request: Request, thread_id: str, cursor: str | None = None) -> Page:
         params["cursor"] = cursor
     raw = request(f"direct_v2/threads/{int(thread_id)}/", params=params)["thread"]
     items = raw["items"]
-    thread = extract_direct_thread({**raw, "items": []})
+    thread = extractors.extract_direct_thread({**raw, "items": []})
     thread.messages = [message for item in items if (message := _message(item, thread_id))]
     return Page(thread, _next_cursor(raw, cursor) if items else None)
 
@@ -113,14 +114,14 @@ def _message(item: dict[str, Any], thread_id: str) -> DirectMessage | None:
             "timestamp": quoted.get("timestamp") or item["timestamp"],
         }
     try:
-        return extract_direct_message(copy.deepcopy(data))
+        return extractors.extract_direct_message(copy.deepcopy(data))
     except Exception as exc:
         logger.warning(
             "A message could not be read in full",
             extra={"item_type": str(item.get("item_type")), "error_type": type(exc).__name__},
         )
         bare = {name: data[name] for name in _BARE if name in data}
-        return extract_direct_message({**bare, "thread_id": thread_id})
+        return extractors.extract_direct_message({**bare, "thread_id": thread_id})
 
 
 def _is_older(message_id: str, than: str) -> bool:

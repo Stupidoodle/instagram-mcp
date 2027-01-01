@@ -111,6 +111,12 @@ class TestPages:
         assert [m["text"] for m in rows] == ["after", None, "before"]
         assert (rows[1]["message_id"], rows[1]["media_type"]) == (broken["item_id"], "unknown")
 
+    async def test_a_notice_keeps_its_words(self, app: Bridge) -> None:
+        notice = {"description": "Alex M named the group"}
+        app.instagram.add(item_type="action_log", action_log=notice)
+        (row,) = (await _page(app))["messages"]
+        assert (row["media_type"], row["text"]) == ("action_log", "Alex M named the group")
+
     async def test_the_name_and_the_real_handle(self, app: Bridge) -> None:
         app.instagram.is_group = True
         app.instagram.add(text="hi")
