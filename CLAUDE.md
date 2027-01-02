@@ -49,7 +49,7 @@ src/instagram_mcp/
 ├── server.py           # MCP server entry point, wires client + MQTT + channel
 ├── channel.py          # Claude Code channel: aliases, event push, idle nudges
 ├── client.py           # Instagram client wrapper
-├── private_api.py      # instagrapi's client made safe for several threads at once
+├── private_api.py      # instagrapi's client made safe for several threads, quiet on a challenge
 ├── config.py           # Configuration management
 ├── bridge.py           # HTTP bridge: the one login, event stream, routes (docs/bridge-api.md)
 ├── history.py          # A chat's messages page by page, with a cursor

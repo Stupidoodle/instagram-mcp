@@ -39,7 +39,7 @@ from instagram_mcp.models.schemas import (
     Reaction,
     ThreadUser,
 )
-from instagram_mcp.private_api import Client
+from instagram_mcp.private_api import BareNotFoundError, Client
 from instagram_mcp.raven import ViewMode, send_disappearing
 from instagram_mcp.shares import Share, share_from_message
 from instagram_mcp.video import to_m4a
@@ -525,12 +525,15 @@ class InstagramClient:
             logger.warning("Session expired, need to re-login")
             raise SessionError("Session expired") from e
         except (ChallengeRequired, ClientUnauthorizedError) as e:
-            logger.warning("Session challenged/unauthorized by Instagram, deleting stale session")
-            self.session_file.unlink(missing_ok=True)
+            # Only the app's API knows. When it gives no answer instagrapi asks the website,
+            # which refuses good sessions too; and after a challenge the same one goes on.
+            if self.client.last_response.status_code == 401:
+                logger.warning("Session refused by Instagram, deleting it")
+                self.session_file.unlink(missing_ok=True)
             raise SessionError(
-                "Session challenged by Instagram. Stale session deleted. "
+                "Instagram challenged or refused the session. "
                 "Resolve any 'Was this you?' prompts in the Instagram app, "
-                "then run 'instagram-mcp-login' to re-authenticate."
+                "then run 'instagram-mcp-login' if it still doesn't work."
             ) from e
 
     def save_session(self) -> None:
@@ -577,7 +580,7 @@ class InstagramClient:
                     self.client.login(username, password, verification_code=code)
                     self._logged_in = True
                     self.save_session()
-                except ChallengeRequired as ce:
+                except (ChallengeRequired, BareNotFoundError) as ce:
                     # Auth succeeded but login_flow() got challenged (e.g. get_reels_tray_feed).
                     # Try saving the session anyway — the auth token may still be valid.
                     try:
@@ -597,7 +600,7 @@ class InstagramClient:
                 raise AuthenticationError(
                     "2FA required. Run 'instagram-mcp-login' to authenticate interactively."
                 ) from e
-        except ChallengeRequired as e:
+        except (ChallengeRequired, BareNotFoundError) as e:
             raise AuthenticationError(
                 f"Challenge required: {e}. Check your Instagram app for 'Was this you?' "
                 "prompts, approve it, wait a minute, then try again."
@@ -1463,7 +1466,8 @@ def interactive_login() -> None:
         sys.stderr.flush()
         return input().strip()
 
-    # Override challenge handler for interactive use
+    # Only here can somebody type the code Instagram sends
+    client.client.with_challenge_flow = True
     client.client.challenge_code_handler = get_challenge_code
 
     try:

@@ -1,4 +1,4 @@
-"""instagrapi's client, safe to call from several threads at once.
+"""instagrapi's client, safe to call from several threads and quiet on a challenge.
 
 instagrapi keeps the state of the request it is making on the client: the answer, the
 response and the headers of one HTTP session. ``private_request`` even drops the answer it
@@ -8,6 +8,10 @@ other's: two handles looked up at once would swap two people.
 Here every thread has its own answer, and only one request uses the session at a time. What
 instagrapi does between requests (a pause before it tries again, an upload, a download) has
 its own connection or none and keeps nobody waiting.
+
+A challenge ("was this you?") is raised and left alone. instagrapi would answer it by
+itself: pick a way to get a code, which sends the owner a text message or a mail, and wait
+for it. Only the login in a terminal, where somebody can type the code, switches that on.
 """
 
 from __future__ import annotations
@@ -16,10 +20,22 @@ import threading
 from typing import Any
 
 import instagrapi
+from instagrapi.exceptions import ChallengeRequired, PrivateError
+
+
+class BareNotFoundError(PrivateError):  # type: ignore[misc]  # no type hints there either
+    """Status 404 with nothing but "Not Found".
+
+    instagrapi calls it a hidden challenge, which is a guess: it may be one, or a post that
+    is gone. So it is neither that the account is signed out nor that something doesn't
+    exist (``ClientNotFoundError``), only that this one request failed.
+    """
 
 
 class Client(instagrapi.Client):  # type: ignore[misc]  # it has no type hints to offer
     """An instagrapi client that several threads can share."""
+
+    with_challenge_flow = False
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         self._answer = threading.local()
@@ -46,4 +62,9 @@ class Client(instagrapi.Client):  # type: ignore[misc]  # it has no type hints t
 
     def _send_private_request(self, *args: Any, **kwargs: Any) -> Any:
         with self._session_in_use:
-            return super()._send_private_request(*args, **kwargs)
+            try:
+                return super()._send_private_request(*args, **kwargs)
+            except ChallengeRequired as exc:
+                if getattr(self.last_response, "status_code", None) != 404:
+                    raise
+                raise BareNotFoundError("404 Not Found", response=self.last_response) from exc

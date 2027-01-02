@@ -36,6 +36,10 @@ some errors without a `code`.
 `/send`, `/send_media` and `/send_voice` keep status 500 for an exception behind them, as
 before; the `code` is the same. An upload to them answers with the status above.
 
+When Instagram asks "was this you?", the calls answer `signed_out` until somebody confirms it in
+the app. The bridge never asks for a code by itself and keeps its session. A bare 404 "Not Found",
+which can hide such a question but also a post that is gone, is `refused` for that one call.
+
 `thread_id`, `message_id`, `quoted_message_id` and `user_id` are numbers, sent as text (a JSON
 number of this size loses digits in many languages). Anything else in their place is 400, and
 so is an `amount` that is no number.

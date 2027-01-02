@@ -27,6 +27,7 @@ from instagram_mcp.client import (
     share_downloads,
 )
 from instagram_mcp.models.schemas import MediaType
+from instagram_mcp.private_api import BareNotFoundError
 from instagram_mcp.shares import Share
 from instagram_mcp.video import FFmpegError
 from tests.support.cdn import cdn
@@ -355,6 +356,19 @@ class TestInstagramClient:
         # Second login call should have verification_code
         assert mock_instagrapi_client.login.call_count == 2
 
+    @pytest.mark.parametrize("error", [ChallengeRequired(), BareNotFoundError("404 Not Found")])
+    def test_login_2fa_keeps_the_session_when_the_feed_fails(
+        self, tmp_path: Path, mock_instagrapi_client: MagicMock, error: Exception
+    ) -> None:
+        mock_instagrapi_client.login.side_effect = [TwoFactorRequired(), error]
+
+        with patch("instagram_mcp.client.Client", return_value=mock_instagrapi_client):
+            client = InstagramClient(session_file=tmp_path / "session")
+        with pytest.raises(AuthenticationError, match="Session was saved"):
+            client.login("test_user", "test_pass", verification_code_handler=lambda: "123456")
+
+        assert (tmp_path / "session").exists()
+
     def test_login_challenge_required(
         self, tmp_path: Path, mock_instagrapi_client: MagicMock
     ) -> None:
@@ -657,6 +671,7 @@ class TestInteractiveLogin:
             interactive_login()
 
             mock_client.login.assert_called_once()
+            assert mock_client.client.with_challenge_flow is True
 
     def test_interactive_login_failure(self, mock_settings: MagicMock) -> None:
         with (
