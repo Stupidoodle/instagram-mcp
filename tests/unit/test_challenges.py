@@ -49,12 +49,15 @@ class _Instagram(BaseAdapter):
     def __init__(self) -> None:
         super().__init__()
         self.api, self.website = ALEX, UNAUTHORIZED
+        self.drops_second = False  # the connection, on the second request
         self.asked: list[str] = []
 
     def send(self, request: requests.PreparedRequest, **_kwargs: Any) -> requests.Response:
         """Answer one request."""
         url = str(request.url)
         self.asked.append(url)
+        if self.drops_second and len(self.asked) == 2:
+            raise requests.ConnectionError
         response = requests.Response()
         response.url, response.request = url, request
         response.status_code, text = self.api if "//i.instagram.com/" in url else self.website
@@ -125,12 +128,13 @@ def client(tmp_path: Path) -> InstagramClient:
     return InstagramClient(session_file=path)
 
 
+@pytest.mark.parametrize("drops_second", [False, True])
 @pytest.mark.parametrize("api", [CHALLENGE, BARE_404])
 def test_the_saved_session_survives(
-    client: InstagramClient, instagram: _Instagram, api: Answer
+    client: InstagramClient, instagram: _Instagram, api: Answer, drops_second: bool
 ) -> None:
     """The website's 401, asked in place of an API that didn't answer, says nothing about it."""
-    instagram.api = api
+    instagram.api, instagram.drops_second = api, drops_second
     before = client.session_file.read_text()
     with pytest.raises(SessionError):
         client.load_session()

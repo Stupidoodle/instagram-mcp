@@ -527,7 +527,7 @@ class InstagramClient:
         except (ChallengeRequired, ClientUnauthorizedError) as e:
             # Only the app's API knows. When it gives no answer instagrapi asks the website,
             # which refuses good sessions too; and after a challenge the same one goes on.
-            if self.client.last_response.status_code == 401:
+            if getattr(self.client.last_response, "status_code", None) == 401:
                 logger.warning("Session refused by Instagram, deleting it")
                 self.session_file.unlink(missing_ok=True)
             raise SessionError(
