@@ -18,8 +18,8 @@ Environment=OTEL_METRIC_EXPORT_INTERVAL=15000
 Environment=OTEL_LOGS_EXPORTER=none
 ExecStart=%h/.local/bin/uv run --frozen instagram-bridge
 Restart=always
-# 5 seconds after the first failure, then longer each time, up to 5 minutes. A start by hand or a
-# deploy begins at 5 seconds again.
+# 5 seconds after the first failure, then longer each time, up to 5 minutes. The delay does not
+# shrink after a healthy run, only after a manual start, restart or deploy.
 RestartSec=5
 RestartSteps=6
 RestartMaxDelaySec=300
