@@ -107,18 +107,16 @@ def _message(item: Any, thread_id: str) -> DirectMessage | None:
     """One message; None for what the app doesn't show either, or what has no id or time."""
     if not isinstance(item, dict) or item.get("hide_in_thread"):
         return None
-    at = item.get("timestamp")
-    if not isinstance(item.get("item_id"), str | int) or thread_reader.time_of(at) is None:
+    item_id, at = item.get("item_id"), item.get("timestamp")
+    if not item_id or not isinstance(item_id, str | int) or thread_reader.time_of(at) is None:
         return None
-    data = {**item, "thread_id": thread_id}
+    data = {**item, "item_id": str(item_id), "thread_id": thread_id}
     quoted = data.pop("replied_to_message", None)
-    if isinstance(quoted, dict) and quoted.get("item_id"):
+    quoted_id = quoted.get("item_id") if isinstance(quoted, dict) else None
+    if quoted_id and isinstance(quoted_id, str | int):
         # Only its id is used, and instagrapi can't read every quoted message.
-        data["replied_to_message"] = {
-            "item_id": str(quoted["item_id"]),
-            "user_id": quoted.get("user_id", ""),
-            "timestamp": quoted.get("timestamp") or item["timestamp"],
-        }
+        quote = {"item_id": str(quoted_id), "user_id": "", "timestamp": at}
+        data["replied_to_message"] = quote
     try:
         return extractors.extract_direct_message(copy.deepcopy(data))
     except Exception as exc:
@@ -134,7 +132,8 @@ def _bare(item: dict[str, Any]) -> dict[str, Any]:
     bare = {name: item[name] for name, kind in _BARE.items() if isinstance(item.get(name), kind)}
     link = item.get("link")
     if isinstance(link, dict):
-        bare |= {name: bare.get(name) or link.get(name) for name in ("text", "client_context")}
+        inside = {name: link.get(name) for name in ("text", "client_context")}
+        bare |= {k: v for k, v in inside.items() if isinstance(v, str) and not bare.get(k)}
     return bare
 
 

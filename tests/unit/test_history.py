@@ -131,6 +131,31 @@ class TestPages:
         assert newest["message_id"] == item["item_id"]
         assert newest["text"] == (None if "text" in broken else "here")
 
+    @pytest.mark.parametrize(
+        "broken",
+        [
+            {"text": None, "link": {"text": ["x"], "client_context": {"a": 1}}},
+            {"link": "https://x.test", "user_id": ["x"]},
+            {"replied_to_message": {"item_id": "1", "user_id": ["x"], "timestamp": "soon"}},
+            {"replied_to_message": {"item_id": ["1"]}},
+            {"replied_to_message": "1"},
+        ],
+    )
+    @pytest.mark.parametrize("readable", [True, False])
+    async def test_a_broken_link_or_quote_costs_only_itself(
+        self, app: Bridge, broken: dict[str, Any], readable: bool
+    ) -> None:
+        app.instagram.add(text="before")
+        item = app.instagram.add(text="here")
+        item |= broken | ({} if readable else {"reactions": 1})
+        newest, before = (await _page(app))["messages"]
+        assert before["text"] == "before"
+        assert newest["message_id"] == item["item_id"]
+        assert newest["text"] == (None if "text" in broken else "here")
+        quoted = broken.get("replied_to_message")
+        is_quote = isinstance(quoted, dict) and isinstance(quoted["item_id"], str)
+        assert newest["quoted_message_id"] == ("1" if is_quote else None)
+
     async def test_what_is_no_message_is_left_out(self, app: Bridge) -> None:
         app.instagram.add(text="hi")
         times = ["soon", "9" * 20, "9" * 30, "9" * 5000, None]  # no time, or off the calendar
