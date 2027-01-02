@@ -131,7 +131,7 @@ only, since instagrapi logs request URLs with ids at info. Levels: `error` needs
 | route | 200 when | otherwise |
 |---|---|---|
 | `GET /health` | the process serves HTTP (liveness). Also returns `self_user_id` and `mqtt_connected`; the thin client reads the id from it. | no answer |
-| `GET /ready` | the account is logged in and MQTT is connected (readiness). No ids. | 503, `{"ready": false, "reason": "not_logged_in"}` (log in with `instagram-mcp-login`, then restart the bridge) or `"disconnected"` (the watchdog reconnects) |
+| `GET /ready` | the account is logged in and MQTT is connected (readiness). No ids. | 503, `{"ready": false, "reason": "not_logged_in"}` (confirm the login in the app or run `instagram-mcp-login`, then restart the bridge) or `"disconnected"` (the watchdog reconnects) |
 
 The bridge listens on `127.0.0.1:8082` by default.
 

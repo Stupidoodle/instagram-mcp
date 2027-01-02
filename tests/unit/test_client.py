@@ -319,7 +319,9 @@ class TestInstagramClient:
             client.login("test_user", "test_pass")
 
         assert client.is_logged_in is True
-        mock_instagrapi_client.login.assert_called_once_with("test_user", "test_pass")
+        mock_instagrapi_client.login.assert_called_once_with(
+            "test_user", "test_pass", relogin=False
+        )
 
     def test_login_bad_password(self, tmp_path: Path, mock_instagrapi_client: MagicMock) -> None:
         mock_instagrapi_client.login.side_effect = BadPassword()

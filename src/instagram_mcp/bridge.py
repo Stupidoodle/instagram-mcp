@@ -51,6 +51,7 @@ from instagram_mcp.client import (
     InstagramClientError,
     MessageNotFoundError,
     PasswordRefusedError,
+    SessionChallengedError,
     SessionError,
     media_stem,
     save_url,
@@ -235,10 +236,10 @@ class Gateway:
     def start(self) -> None:
         """Log in and open the single MQTT connection (called on app startup).
 
-        When the password doesn't get it in, the bridge runs on, signed out, until somebody
-        logs in and restarts it. To fail here would be to try again: systemd restarts a
-        bridge that ends, and every login with the password can lock the account or send its
-        owner another code.
+        When only its owner can get the account in, the bridge runs on, signed out, until
+        somebody did that and restarts it. To fail here would be to try again: systemd
+        restarts a bridge that ends, and every login with the password can lock the account
+        or send its owner another code.
         """
         self._loop = asyncio.get_running_loop()
         instruments.sources.bridge_connected = self.mqtt_connected
@@ -249,9 +250,10 @@ class Gateway:
                 username=self.settings.instagram_username,
                 password=self.settings.instagram_password.get_secret_value(),
             )
-        except PasswordRefusedError as exc:
+        except (PasswordRefusedError, SessionChallengedError) as exc:
             logger.error(
-                "Instagram login failed; run instagram-mcp-login, then restart the bridge",
+                "Instagram is signed out; confirm the login in the app or run "
+                "instagram-mcp-login, then restart the bridge",
                 extra={"error_type": type(exc.__cause__).__name__},
             )
             return

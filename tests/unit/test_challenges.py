@@ -8,13 +8,14 @@ import json
 import time
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
+from unittest.mock import MagicMock
 
 import httpx2
 import instagrapi
 import pytest
 import requests
 from Cryptodome.PublicKey import RSA
-from instagrapi.exceptions import ClientError
+from instagrapi.exceptions import ClientConnectionError, ClientError
 from requests.adapters import BaseAdapter
 
 from instagram_mcp import bridge
@@ -48,6 +49,8 @@ CHALLENGE: Answer = (
 )
 BARE_404: Answer = (404, "Not Found")  # instagrapi takes it for a challenge
 UNAUTHORIZED: Answer = (401, "{}")
+LOGIN_REQUIRED: Answer = (403, json.dumps({"message": "login_required", "status": "fail"}))
+SLOW_DOWN: Answer = (400, json.dumps({"error_type": "rate_limit_error", "status": "fail"}))
 WRONG_PASSWORD: Answer = (400, json.dumps({"error_type": "bad_password", "status": "fail"}))
 ALEX: Answer = (200, json.dumps({"user": user(HER), "status": "ok"}))
 
@@ -57,19 +60,25 @@ class _Instagram(BaseAdapter):
 
     def __init__(self) -> None:
         super().__init__()
-        self.api, self.website = ALEX, UNAUTHORIZED
+        self.api: Answer | None = ALEX  # None: no connection
+        self.website, self.password = UNAUTHORIZED, WRONG_PASSWORD
         self.drops_second = False  # the connection, on the second request
         self.asked: list[str] = []
+        self.logins: list[requests.PreparedRequest] = []  # the ones with the password
 
     def send(self, request: requests.PreparedRequest, **_kwargs: Any) -> requests.Response:
         """Answer one request."""
         url = str(request.url)
         self.asked.append(url)
-        if self.drops_second and len(self.asked) == 2:
+        answer = self.website if "//www." in url else self.api
+        if "send_login_request" in url:
+            self.logins.append(request)
+            answer = self.password
+        if answer is None or (self.drops_second and len(self.asked) == 2):
             raise requests.ConnectionError
         response = requests.Response()
         response.url, response.request = url, request
-        response.status_code, text = self.website if "//www." in url else self.api
+        response.status_code, text = answer
         response.raw = io.BytesIO(text.encode())
         return response
 
@@ -127,41 +136,14 @@ def test_instagrapi_alone_trips_over_a_bare_404(instagram: _Instagram) -> None:
         client.user_info_by_username_v1("alex.m")
 
 
-@pytest.fixture
-def client(tmp_path: Path) -> InstagramClient:
-    """One with a saved session that hasn't been loaded yet."""
-    path = tmp_path / "session"
-    settings = InstagramClient(session_file=path).client.get_settings()
-    settings["authorization_data"] = {"ds_user_id": str(ME), "sessionid": f"{ME}%3A{'x' * 40}"}
-    path.write_text(json.dumps(settings))
-    return InstagramClient(session_file=path)
-
-
-@pytest.mark.parametrize("drops_second", [False, True])
-@pytest.mark.parametrize("api", [CHALLENGE, BARE_404])
-def test_the_saved_session_survives(
-    client: InstagramClient, instagram: _Instagram, api: Answer, drops_second: bool
-) -> None:
-    """The website's 401, asked in place of an API that didn't answer, says nothing about it."""
-    instagram.api, instagram.drops_second = api, drops_second
-    before = client.session_file.read_text()
-    with pytest.raises(SessionError):
-        client.load_session()
-    assert "www.instagram.com" in instagram.asked[-1]
-    assert client.session_file.read_text() == before
-
-
-def test_a_session_the_api_refuses_is_deleted(
-    client: InstagramClient, instagram: _Instagram
-) -> None:
-    instagram.api = UNAUTHORIZED
-    with pytest.raises(SessionError):
-        client.load_session()
-    assert not client.session_file.exists()
+@pytest.fixture(scope="module")
+def public_key() -> str:
+    """Instagram's, which the password is encrypted with."""
+    return base64.b64encode(RSA.generate(2048).public_key().export_key()).decode()
 
 
 @pytest.fixture
-def starting(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Starlette:
+def starting(tmp_path: Path, public_key: str, monkeypatch: pytest.MonkeyPatch) -> Starlette:
     """A bridge with a password and no saved session, before it starts."""
     settings = Settings(
         _env_file=None,
@@ -174,8 +156,7 @@ def starting(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Starlette:
     )
     monkeypatch.setattr(bridge, "get_settings", lambda: settings)
     monkeypatch.setattr(bridge, "gateway", None)
-    key = base64.b64encode(RSA.generate(2048).public_key().export_key()).decode()
-    monkeypatch.setattr(instagrapi.Client, "password_publickeys", lambda _self: (1, key))
+    monkeypatch.setattr(instagrapi.Client, "password_publickeys", lambda _self: (1, public_key))
 
     def prepare(client: instagrapi.Client, **_kwargs: Any) -> bool:
         client.caa_aac = "{}"
@@ -190,7 +171,7 @@ async def test_a_refused_password_is_not_tried_again(
     starting: Starlette, instagram: _Instagram, answer: Answer
 ) -> None:
     """An exit would be a restart by systemd and the next try with the password."""
-    instagram.api = answer
+    instagram.password = answer
     async with starting.router.lifespan_context(starting):
         assert len(instagram.asked) == 1
         transport = httpx2.ASGITransport(app=starting)
@@ -213,3 +194,105 @@ async def test_a_start_that_never_sent_the_password_is_tried_again(
         async with starting.router.lifespan_context(starting):
             pass
     assert instagram.asked == []
+
+
+@pytest.fixture
+def session(starting: Starlette, tmp_path: Path) -> Path:
+    """The saved session of an account that was logged in before."""
+    path = tmp_path / "session"
+    settings = InstagramClient(session_file=path).client.get_settings()
+    settings["authorization_data"] = {"ds_user_id": str(ME), "sessionid": f"{ME}%3A{'x' * 40}"}
+    path.write_text(json.dumps(settings))
+    return path
+
+
+def _read(path: Path) -> str | None:
+    return path.read_text() if path.exists() else None
+
+
+async def _reason(starting: Starlette) -> str | None:
+    """Start the bridge and ask it why it isn't ready; None when it is."""
+    async with starting.router.lifespan_context(starting):
+        transport = httpx2.ASGITransport(app=starting)
+        async with httpx2.AsyncClient(transport=transport, base_url="http://bridge") as http:
+            reason: str | None = (await http.get("/ready")).json().get("reason")
+            return reason
+
+
+OVER = [UNAUTHORIZED, LOGIN_REQUIRED]
+
+
+@pytest.mark.parametrize("answer", OVER)
+async def test_a_session_that_is_over_makes_room_for_a_new_one(
+    starting: Starlette,
+    session: Path,
+    instagram: _Instagram,
+    monkeypatch: pytest.MonkeyPatch,
+    answer: Answer,
+) -> None:
+    device = json.loads(_read(session))["uuids"]
+
+    def log_in(client: instagrapi.Client, _result: dict[str, Any]) -> bool:
+        client.authorization_data = {"ds_user_id": str(ME), "sessionid": "new"}
+        instagram.api = (200, json.dumps({"seq_id": 1, "snapshot_at_ms": 2, "status": "ok"}))
+        return True
+
+    monkeypatch.setattr(instagrapi.Client, "bloks_apply_login_response", log_in)
+    monkeypatch.setattr(instagrapi.Client, "login_flow", lambda _self: True)
+    monkeypatch.setattr(bridge, "MQTTManager", MagicMock())
+    instagram.api, instagram.password = answer, (200, "{}")
+    assert await _reason(starting) is None
+    assert len(instagram.asked) == 3  # the old session, the password, the inbox
+    (login,) = instagram.logins
+    assert "Authorization" not in login.headers
+    saved = json.loads(_read(session))
+    assert saved["authorization_data"]["sessionid"] == "new"
+    assert saved["uuids"] == device  # a login from a new device looks suspicious
+
+
+@pytest.mark.parametrize("answer", OVER)
+async def test_a_session_that_is_over_and_a_refused_password(
+    starting: Starlette, session: Path, instagram: _Instagram, answer: Answer
+) -> None:
+    instagram.api = answer
+    assert await _reason(starting) == "not_logged_in"
+    assert (len(instagram.asked), len(instagram.logins)) == (2, 1)
+    assert _read(session) is None
+
+
+@pytest.mark.parametrize("website", [UNAUTHORIZED, ALEX])
+@pytest.mark.parametrize("answer", [CHALLENGE, BARE_404])
+async def test_a_challenged_session_waits_for_its_owner(
+    starting: Starlette, session: Path, instagram: _Instagram, answer: Answer, website: Answer
+) -> None:
+    """Whatever the website says, which instagrapi would ask next."""
+    before = _read(session)
+    instagram.api, instagram.website = answer, website
+    assert await _reason(starting) == "not_logged_in"
+    assert (len(instagram.asked), len(instagram.logins)) == (1, 0)
+    assert _read(session) == before
+
+
+async def test_no_answer_says_nothing_about_the_session(
+    starting: Starlette, session: Path, instagram: _Instagram
+) -> None:
+    before = _read(session)
+    instagram.api = None
+    with pytest.raises(ClientConnectionError):
+        await _reason(starting)
+    assert (len(instagram.asked), len(instagram.logins)) == (1, 0)
+    assert _read(session) == before
+
+
+@pytest.mark.parametrize("drops_second", [False, True])
+async def test_the_website_has_no_say_in_it(
+    starting: Starlette, session: Path, instagram: _Instagram, drops_second: bool
+) -> None:
+    """Instagrapi asks it when the app's API is busy, and it refuses good sessions too."""
+    before = _read(session)
+    instagram.api, instagram.drops_second = SLOW_DOWN, drops_second
+    with pytest.raises(SessionError):
+        await _reason(starting)
+    assert "//www.instagram.com/" in instagram.asked[-1]
+    assert instagram.logins == []
+    assert _read(session) == before

@@ -40,10 +40,20 @@ When Instagram asks "was this you?", the calls answer `signed_out` until somebod
 the app. The bridge never asks for a code by itself and keeps its session. A bare 404 "Not Found",
 which can hide such a question but also a post that is gone, is `refused` for that one call.
 
-With no usable session the bridge logs in with the password when it starts, once. If that fails
-after the password went out, it runs on without an account: `/ready` says `not_logged_in` and
-every route but `/health`, `/ready` and `/events` answers `signed_out` without asking Instagram.
-It doesn't try again by itself. Run `instagram-mcp-login`, then restart the bridge.
+When the bridge starts, Instagram's answer to its saved session decides:
+
+- **The session is over** (401, or 403 `login_required`): its file is deleted and the bridge logs
+  in with the password, once. It does the same when there is no saved session.
+- **A challenge or a bare 404:** the file stays, no password is sent, and the bridge runs on
+  signed out. Confirm the login in the app, then restart the bridge.
+- **No answer**, or one that says nothing about the session: the file stays, no password is sent,
+  and the process ends, for the service manager to start it again.
+
+If the login fails after the password went out, the bridge runs on signed out too, and doesn't
+try again by itself. Run `instagram-mcp-login`, then restart the bridge.
+
+Signed out means: `/ready` says `not_logged_in`, and every route but `/health`, `/ready` and
+`/events` answers `signed_out` without asking Instagram.
 
 `thread_id`, `message_id`, `quoted_message_id` and `user_id` are numbers, sent as text (a JSON
 number of this size loses digits in many languages). Anything else in their place is 400, and

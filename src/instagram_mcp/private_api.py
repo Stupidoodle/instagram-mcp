@@ -16,11 +16,12 @@ for it. Only the login in a terminal, where somebody can type the code, switches
 
 from __future__ import annotations
 
+import sys
 import threading
 from typing import Any
 
 import instagrapi
-from instagrapi.exceptions import ChallengeRequired, PrivateError
+from instagrapi.exceptions import ChallengeRequired, LoginRequired, PrivateError
 
 
 class BareNotFoundError(PrivateError):  # type: ignore[misc]  # no type hints there either
@@ -29,6 +30,13 @@ class BareNotFoundError(PrivateError):  # type: ignore[misc]  # no type hints th
     instagrapi calls it a hidden challenge, which is a guess: it may be one, or a post that
     is gone. So it is neither that the account is signed out nor that something doesn't
     exist (``ClientNotFoundError``), only that this one request failed.
+    """
+
+
+class SessionRefusedError(Exception):
+    """The app's API didn't take a saved session; what it said is the ``__cause__``.
+
+    Not one of instagrapi's errors, which ``login_by_sessionid`` would catch.
     """
 
 
@@ -60,6 +68,17 @@ class Client(instagrapi.Client):  # type: ignore[misc]  # it has no type hints t
     @last_response.setter
     def last_response(self, value: Any) -> None:
         self._answer.response = value
+
+    def _user_short_from_private_stream(self, user_id: str) -> Any:
+        """Where ``login_by_sessionid`` goes on when its first request failed.
+
+        After this one it asks the website, and its answer hides the one that counts. So when
+        the app's API has said what is wrong with the session, nobody else is asked.
+        """
+        answer = sys.exception()
+        if isinstance(answer, LoginRequired | ChallengeRequired | BareNotFoundError):
+            raise SessionRefusedError from answer
+        return super()._user_short_from_private_stream(user_id)
 
     def password_encrypt(self, password: str) -> str:
         """The password as a login sends it; every kind of login does so right after this."""

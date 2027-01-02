@@ -39,7 +39,7 @@ from instagram_mcp.models.schemas import (
     Reaction,
     ThreadUser,
 )
-from instagram_mcp.private_api import BareNotFoundError, Client
+from instagram_mcp.private_api import BareNotFoundError, Client, SessionRefusedError
 from instagram_mcp.raven import ViewMode, send_disappearing
 from instagram_mcp.shares import Share, share_from_message
 from instagram_mcp.video import to_m4a
@@ -74,6 +74,14 @@ class PasswordRefusedError(AuthenticationError):
 
 class SessionError(InstagramClientError):
     """Raised when session operations fail."""
+
+
+class SessionOverError(SessionError):
+    """Raised when the saved session is of no use any more: only a new login helps."""
+
+
+class SessionChallengedError(SessionError):
+    """Raised when Instagram wants the owner to confirm the saved session, or may want it."""
 
 
 class MessageNotFoundError(InstagramClientError):
@@ -505,7 +513,11 @@ class InstagramClient:
             bool: True if session was loaded successfully.
 
         Raises:
-            SessionError: If session file exists but cannot be loaded.
+            SessionOverError: If Instagram ended the session (its file is deleted), or the
+                file is broken.
+            SessionChallengedError: If Instagram asks the owner "was this you?", or may do so
+                behind a bare 404. The session goes on once that is confirmed.
+            SessionError: If only the website refused it, which says nothing about it.
         """
         if not self.session_file.exists():
             logger.debug("No session file found at %s", self.session_file)
@@ -524,21 +536,23 @@ class InstagramClient:
             logger.info("Session loaded successfully")
             return True
         except (json.JSONDecodeError, KeyError) as e:
-            raise SessionError(f"Invalid session file format: {e}") from e
-        except LoginRequired as e:
-            logger.warning("Session expired, need to re-login")
-            raise SessionError("Session expired") from e
-        except (ChallengeRequired, ClientUnauthorizedError) as e:
-            # Only the app's API knows. When it gives no answer instagrapi asks the website,
-            # which refuses good sessions too; and after a challenge the same one goes on.
-            if getattr(self.client.last_response, "status_code", None) == 401:
-                logger.warning("Session refused by Instagram, deleting it")
-                self.session_file.unlink(missing_ok=True)
-            raise SessionError(
-                "Instagram challenged or refused the session. "
-                "Resolve any 'Was this you?' prompts in the Instagram app, "
-                "then run 'instagram-mcp-login' if it still doesn't work."
-            ) from e
+            raise SessionOverError(f"Invalid session file format: {e}") from e
+        except (SessionRefusedError, ClientUnauthorizedError) as e:
+            answer = e.__cause__ if isinstance(e, SessionRefusedError) else e
+            if isinstance(answer, ChallengeRequired | BareNotFoundError):
+                raise SessionChallengedError(
+                    "Instagram wants the session confirmed. Resolve any 'Was this you?' "
+                    "prompts in the Instagram app, then run 'instagram-mcp-login' if it still "
+                    "doesn't work."
+                ) from answer
+            # A 401 can be the website's, which instagrapi asks when the app's API is busy.
+            # It refuses good sessions too.
+            refused = getattr(self.client.last_response, "status_code", None) == 401
+            if not refused and not isinstance(answer, LoginRequired):
+                raise SessionError("Instagram did not say whether the session is good") from answer
+            logger.warning("Session ended by Instagram, deleting it")
+            self.session_file.unlink(missing_ok=True)
+            raise SessionOverError("Session expired") from answer
 
     def save_session(self) -> None:
         """Save current session to file.
@@ -559,6 +573,8 @@ class InstagramClient:
         username: str,
         password: str,
         verification_code_handler: Any | None = None,
+        *,
+        relogin: bool = False,
     ) -> None:
         """Login to Instagram with credentials.
 
@@ -566,12 +582,13 @@ class InstagramClient:
             username: Instagram username.
             password: Instagram password.
             verification_code_handler: Optional callback for 2FA code input.
+            relogin: Drop the session the client holds; with one, no password is sent.
 
         Raises:
             AuthenticationError: If login fails.
         """
         try:
-            self.client.login(username, password)
+            self.client.login(username, password, relogin=relogin)
             self._logged_in = True
             self.save_session()
             logger.info("Login successful")
@@ -611,24 +628,27 @@ class InstagramClient:
             ) from e
 
     def login_or_load_session(self, username: str, password: str) -> None:
-        """Try to load session, fall back to login if needed.
+        """Load the saved session, or log in with the password when there is none to go on with.
 
         Args:
-            username: Instagram username (used if session load fails).
-            password: Instagram password (used if session load fails).
+            username: Instagram username.
+            password: Instagram password.
 
         Raises:
+            SessionChallengedError: If the owner has to confirm the session first.
+            SessionError: If nobody knows whether the session is good.
             PasswordRefusedError: If the login failed after the password was sent.
-            AuthenticationError: If both session load and login fail before that.
+            AuthenticationError: If it failed before that.
         """
+        over = False
         try:
             if self.load_session():
                 return
-        except SessionError:
-            logger.debug("Session load failed, attempting login")
+        except SessionOverError:
+            over = True
 
         try:
-            self.login(username, password)
+            self.login(username, password, relogin=over)
         except Exception as e:
             if self.client.password_sent:
                 raise PasswordRefusedError("The login with the password failed") from e
