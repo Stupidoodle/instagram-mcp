@@ -70,6 +70,7 @@ class ApiError(Exception):
 
 NO_ANSWER = Failure(502, "no_answer", "Instagram gave no answer; a send may have gone out")
 REFUSED = Failure(502, "refused", "Instagram refused it")
+SIGNED_OUT = Failure(503, "signed_out", "Instagram wants this account to sign in again")
 _LIMITED = Failure(429, "limited", "Instagram is limiting this account")
 _RATE_LIMIT_STATUSES = frozenset({429, 467})  # 467 is Instagram's own
 # The request may have arrived, but its answer didn't, or made no sense.
@@ -100,7 +101,7 @@ _KNOWN: tuple[tuple[tuple[type[Exception], ...], Failure], ...] = (
             ClientUnauthorizedError,
             LoginRequired,
         ),
-        Failure(503, "signed_out", "Instagram wants this account to sign in again"),
+        SIGNED_OUT,
     ),
     (
         (DirectMessageRequestsDisabled, InvalidTargetUser, PrivateAccount),

@@ -50,6 +50,7 @@ from instagram_mcp.client import (
     InstagramClient,
     InstagramClientError,
     MessageNotFoundError,
+    PasswordRefusedError,
     SessionError,
     media_stem,
     save_url,
@@ -57,7 +58,15 @@ from instagram_mcp.client import (
 )
 from instagram_mcp.config import get_settings, setup_logging
 from instagram_mcp.ephemeral import sweep
-from instagram_mcp.errors import NO_ANSWER, REFUSED, ApiError, crashed, failure_of, refused
+from instagram_mcp.errors import (
+    NO_ANSWER,
+    REFUSED,
+    SIGNED_OUT,
+    ApiError,
+    crashed,
+    failure_of,
+    refused,
+)
 from instagram_mcp.event_log import EventLog
 from instagram_mcp.hourly_limits import HourlyLimits
 from instagram_mcp.http_telemetry import HttpServerTelemetry
@@ -224,16 +233,29 @@ class Gateway:
     # ── lifecycle ──────────────────────────────────────────────────────────
 
     def start(self) -> None:
-        """Log in and open the single MQTT connection (called on app startup)."""
+        """Log in and open the single MQTT connection (called on app startup).
+
+        When the password doesn't get it in, the bridge runs on, signed out, until somebody
+        logs in and restarts it. To fail here would be to try again: systemd restarts a
+        bridge that ends, and every login with the password can lock the account or send its
+        owner another code.
+        """
         self._loop = asyncio.get_running_loop()
-        self.client.login_or_load_session(
-            username=self.settings.instagram_username,
-            password=self.settings.instagram_password.get_secret_value(),
-        )
-        self.self_user_id = str(self.client.client.user_id or "")
         instruments.sources.bridge_connected = self.mqtt_connected
         instruments.sources.bridge_sse_clients = self.sse_clients
         instruments.sources.bridge_queues = self.queue_depths
+        try:
+            self.client.login_or_load_session(
+                username=self.settings.instagram_username,
+                password=self.settings.instagram_password.get_secret_value(),
+            )
+        except PasswordRefusedError as exc:
+            logger.error(
+                "Instagram login failed; run instagram-mcp-login, then restart the bridge",
+                extra={"error_type": type(exc.__cause__).__name__},
+            )
+            return
+        self.self_user_id = str(self.client.client.user_id or "")
         self._media = InboundMedia(
             self_user_id=self.self_user_id,
             download=self._download_media,
@@ -504,12 +526,20 @@ def _counted_kind(event: Event) -> str | None:
 gateway: Gateway | None = None
 
 
-def gw() -> Gateway:
+def running() -> Gateway:
     """Return the running gateway singleton."""
     if gateway is None:  # pragma: no cover - set at startup
         msg = "gateway not initialized"
         raise RuntimeError(msg)
     return gateway
+
+
+def gw() -> Gateway:
+    """The gateway for a route that needs the account; ``signed_out`` when it isn't logged in."""
+    g = running()
+    if not g.self_user_id:
+        raise ApiError(*SIGNED_OUT)
+    return g
 
 
 # ── HTTP: domain event stream ──────────────────────────────────────────────
@@ -554,7 +584,7 @@ async def sse_events(request: Request) -> StreamingResponse:
 
     A client that sends ``Last-Event-ID`` gets the events it missed replayed first.
     """
-    g = gw()
+    g = running()
     last = request.headers.get("last-event-id") or request.query_params.get("last_event_id")
     return _EventStream(event_stream(g, last), media_type="text/event-stream")
 
@@ -736,7 +766,7 @@ def _failed(exc: Exception) -> JSONResponse:
 
 async def health(_request: Request) -> JSONResponse:
     """Liveness plus the logged-in user id and MQTT status."""
-    g = gw()
+    g = running()
     return JSONResponse(
         {"ok": True, "self_user_id": g.self_user_id, "mqtt_connected": g.mqtt_connected()}
     )
@@ -748,7 +778,7 @@ async def ready(_request: Request) -> JSONResponse:
     The reason is ``not_logged_in`` (no account id yet) or ``disconnected`` (MQTT down; the
     watchdog reconnects it). Unlike ``/health`` it carries no id.
     """
-    g = gw()
+    g = running()
     if not g.self_user_id:
         return JSONResponse({"ready": False, "reason": "not_logged_in"}, status_code=503)
     if not g.mqtt_connected():

@@ -36,6 +36,7 @@ class Client(instagrapi.Client):  # type: ignore[misc]  # it has no type hints t
     """An instagrapi client that several threads can share."""
 
     with_challenge_flow = False
+    password_sent = False  # whether this client has tried to log in with the password
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         self._answer = threading.local()
@@ -59,6 +60,12 @@ class Client(instagrapi.Client):  # type: ignore[misc]  # it has no type hints t
     @last_response.setter
     def last_response(self, value: Any) -> None:
         self._answer.response = value
+
+    def password_encrypt(self, password: str) -> str:
+        """The password as a login sends it; every kind of login does so right after this."""
+        encrypted: str = super().password_encrypt(password)
+        self.password_sent = True
+        return encrypted
 
     def _send_private_request(self, *args: Any, **kwargs: Any) -> Any:
         with self._session_in_use:

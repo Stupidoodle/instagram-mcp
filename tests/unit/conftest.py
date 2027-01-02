@@ -45,6 +45,6 @@ async def app(tmp_path: Path) -> AsyncIterator[Bridge]:
     transport = httpx2.ASGITransport(app=bridge.build_app(), raise_app_exceptions=False)
     async with httpx2.AsyncClient(transport=transport, base_url="http://bridge") as http:
         running = Bridge(tmp_path, http)
-        with patch.object(bridge, "gw", lambda: running.gateway):
+        with patch.object(bridge, "running", lambda: running.gateway):
             yield running
         running.stop()

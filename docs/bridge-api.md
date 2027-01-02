@@ -40,6 +40,11 @@ When Instagram asks "was this you?", the calls answer `signed_out` until somebod
 the app. The bridge never asks for a code by itself and keeps its session. A bare 404 "Not Found",
 which can hide such a question but also a post that is gone, is `refused` for that one call.
 
+With no usable session the bridge logs in with the password when it starts, once. If that fails
+after the password went out, it runs on without an account: `/ready` says `not_logged_in` and
+every route but `/health`, `/ready` and `/events` answers `signed_out` without asking Instagram.
+It doesn't try again by itself. Run `instagram-mcp-login`, then restart the bridge.
+
 `thread_id`, `message_id`, `quoted_message_id` and `user_id` are numbers, sent as text (a JSON
 number of this size loses digits in many languages). Anything else in their place is 400, and
 so is an `amount` that is no number.

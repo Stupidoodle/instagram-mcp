@@ -68,6 +68,10 @@ class AuthenticationError(InstagramClientError):
     """Raised when authentication fails."""
 
 
+class PasswordRefusedError(AuthenticationError):
+    """Raised when the password was sent and nobody is logged in: trying again won't help."""
+
+
 class SessionError(InstagramClientError):
     """Raised when session operations fail."""
 
@@ -614,7 +618,8 @@ class InstagramClient:
             password: Instagram password (used if session load fails).
 
         Raises:
-            AuthenticationError: If both session load and login fail.
+            PasswordRefusedError: If the login failed after the password was sent.
+            AuthenticationError: If both session load and login fail before that.
         """
         try:
             if self.load_session():
@@ -622,7 +627,12 @@ class InstagramClient:
         except SessionError:
             logger.debug("Session load failed, attempting login")
 
-        self.login(username, password)
+        try:
+            self.login(username, password)
+        except Exception as e:
+            if self.client.password_sent:
+                raise PasswordRefusedError("The login with the password failed") from e
+            raise
 
     # Thread operations
     def get_threads(self, amount: int = 20) -> list[DirectThread]:
