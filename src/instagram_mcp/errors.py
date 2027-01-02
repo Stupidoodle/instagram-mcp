@@ -23,22 +23,18 @@ from instagrapi.exceptions import (
     ClientLoginRequired,
     ClientNotFoundError,
     ClientRequestTimeout,
-    ClientThrottledError,
     ClientUnauthorizedError,
     DirectMessageRequestsDisabled,
-    FeedbackRequired,
     InvalidTargetUser,
     LoginRequired,
     NotFoundError,
-    PleaseWaitFewMinutes,
     PrivateAccount,
-    RateLimitError,
-    SentryBlock,
 )
 from PIL import UnidentifiedImageError
 from starlette.responses import JSONResponse
 
 from instagram_mcp.client import DownloadError, MessageNotFoundError, NoMediaError
+from instagram_mcp.private_api import RATE_LIMITS
 from instagram_mcp.video import FFmpegError
 
 if TYPE_CHECKING:
@@ -82,16 +78,7 @@ _CUT_OFF = (
 )
 
 _KNOWN: tuple[tuple[tuple[type[Exception], ...], Failure], ...] = (
-    (
-        (
-            PleaseWaitFewMinutes,
-            RateLimitError,
-            ClientThrottledError,
-            FeedbackRequired,
-            SentryBlock,
-        ),
-        _LIMITED,
-    ),
+    (RATE_LIMITS, _LIMITED),
     (
         (
             AccountSuspended,

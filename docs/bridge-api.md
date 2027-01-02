@@ -44,10 +44,11 @@ When the bridge starts, Instagram's answer to its saved session decides:
 
 - **The session is over** (401, or 403 `login_required`): its file is deleted and the bridge logs
   in with the password, once. It does the same when there is no saved session.
-- **A challenge or a bare 404:** the file stays, no password is sent, and the bridge runs on
-  signed out. Confirm the login in the app, then restart the bridge.
-- **No answer**, or one that says nothing about the session: the file stays, no password is sent,
-  and the process ends, for the service manager to start it again.
+- **A challenge, a suspended account or a bare 404:** the file stays, no password is sent, and
+  the bridge runs on signed out. Sort it out in the app, then restart the bridge.
+- **A rate limit** ("Please wait a few minutes", which can be a 401 too), **no answer**, or one
+  that says nothing about the session: the file stays, no password is sent, and the process ends,
+  for the service manager to start it again. After a rate limit nothing more is asked.
 
 If the login fails after the password went out, the bridge runs on signed out too, and doesn't
 try again by itself. Run `instagram-mcp-login`, then restart the bridge.

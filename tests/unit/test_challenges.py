@@ -15,7 +15,7 @@ import instagrapi
 import pytest
 import requests
 from Cryptodome.PublicKey import RSA
-from instagrapi.exceptions import ClientConnectionError, ClientError
+from instagrapi.exceptions import ClientConnectionError, ClientError, ClientThrottledError
 from requests.adapters import BaseAdapter
 
 from instagram_mcp import bridge
@@ -47,10 +47,26 @@ CHALLENGE: Answer = (
         }
     ),
 )
+SUSPENDED: Answer = (
+    400,
+    json.dumps(
+        {
+            "message": "challenge_required",
+            "challenge": {"url": "https://www.instagram.com/accounts/suspended/?next=abc"},
+            "status": "fail",
+        }
+    ),
+)
 BARE_404: Answer = (404, "Not Found")  # instagrapi takes it for a challenge
 UNAUTHORIZED: Answer = (401, "{}")
 LOGIN_REQUIRED: Answer = (403, json.dumps({"message": "login_required", "status": "fail"}))
 SLOW_DOWN: Answer = (400, json.dumps({"error_type": "rate_limit_error", "status": "fail"}))
+PLEASE_WAIT: Answer = (
+    401,
+    json.dumps({"message": "Please wait a few minutes before you try again.", "status": "fail"}),
+)
+TOO_MANY: Answer = (429, "{}")
+ODD: Answer = (400, json.dumps({"message": "Something went wrong", "status": "fail"}))
 WRONG_PASSWORD: Answer = (400, json.dumps({"error_type": "bad_password", "status": "fail"}))
 # A login that goes on with a code. One text for all its steps, each of which looks for its own.
 _STEPS = ("entrypoint_async", "code_entry", "code_entry_async")
@@ -72,7 +88,7 @@ class _Instagram(BaseAdapter):
         super().__init__()
         self.api: Answer | None = ALEX  # None: no connection
         self.website, self.password = UNAUTHORIZED, WRONG_PASSWORD
-        self.drops_second = False  # the connection, on the second request
+        self.stream: list[Answer | None] = []  # for the app's second request, when it differs
         self.asked: list[str] = []
         self.logins: list[requests.PreparedRequest] = []  # the ones with the password
 
@@ -81,10 +97,12 @@ class _Instagram(BaseAdapter):
         url = str(request.url)
         self.asked.append(url)
         answer = self.website if "//www." in url else self.api
+        if self.stream and "/info_stream/" in url:
+            (answer,) = self.stream
         if "send_login_request" in url:
             self.logins.append(request)
             answer = self.password
-        if answer is None or (self.drops_second and len(self.asked) == 2):
+        if answer is None:
             raise requests.ConnectionError
         response = requests.Response()
         response.url, response.request = url, request
@@ -273,7 +291,7 @@ async def test_a_session_that_is_over_and_a_refused_password(
 
 
 @pytest.mark.parametrize("website", [UNAUTHORIZED, ALEX])
-@pytest.mark.parametrize("answer", [CHALLENGE, BARE_404])
+@pytest.mark.parametrize("answer", [CHALLENGE, SUSPENDED, BARE_404])
 async def test_a_challenged_session_waits_for_its_owner(
     starting: Starlette, session: Path, instagram: _Instagram, answer: Answer, website: Answer
 ) -> None:
@@ -296,13 +314,55 @@ async def test_no_answer_says_nothing_about_the_session(
     assert _read(session) == before
 
 
-@pytest.mark.parametrize("drops_second", [False, True])
-async def test_the_website_has_no_say_in_it(
-    starting: Starlette, session: Path, instagram: _Instagram, drops_second: bool
+@pytest.mark.parametrize("website", [UNAUTHORIZED, ALEX])
+@pytest.mark.parametrize(
+    "answers", [[PLEASE_WAIT], [SLOW_DOWN], [TOO_MANY], [ODD, PLEASE_WAIT], [ODD, TOO_MANY]]
+)
+async def test_a_rate_limit_ends_the_start_at_once(
+    starting: Starlette,
+    session: Path,
+    instagram: _Instagram,
+    answers: list[Answer],
+    website: Answer,
 ) -> None:
-    """Instagrapi asks it when the app's API is busy, and it refuses good sessions too."""
+    """Also one with status 401: nobody else is asked, and the session may be good."""
     before = _read(session)
-    instagram.api, instagram.drops_second = SLOW_DOWN, drops_second
+    instagram.api, *instagram.stream = answers
+    instagram.website = website
+    with pytest.raises((SessionError, ClientThrottledError)):
+        await _reason(starting)
+    assert (len(instagram.asked), len(instagram.logins)) == (len(answers), 0)
+    assert _read(session) == before
+
+
+@pytest.mark.parametrize("answer", [CHALLENGE, SUSPENDED, BARE_404])
+async def test_the_second_request_can_ask_for_the_owner(
+    starting: Starlette, session: Path, instagram: _Instagram, answer: Answer
+) -> None:
+    before = _read(session)
+    instagram.api, instagram.stream = ODD, [answer]
+    assert await _reason(starting) == "not_logged_in"
+    assert (len(instagram.asked), len(instagram.logins)) == (2, 0)
+    assert _read(session) == before
+
+
+@pytest.mark.parametrize("website", [UNAUTHORIZED, ALEX])
+async def test_the_second_request_can_say_the_session_is_over(
+    starting: Starlette, session: Path, instagram: _Instagram, website: Answer
+) -> None:
+    instagram.api, instagram.stream, instagram.website = ODD, [UNAUTHORIZED], website
+    assert await _reason(starting) == "not_logged_in"
+    assert (len(instagram.asked), len(instagram.logins)) == (3, 1)
+    assert _read(session) is None
+
+
+@pytest.mark.parametrize("stream", [[], [None]])
+async def test_the_website_has_no_say_in_it(
+    starting: Starlette, session: Path, instagram: _Instagram, stream: list[Answer | None]
+) -> None:
+    """Instagrapi asks it when the app's API makes no sense, and it refuses good sessions too."""
+    before = _read(session)
+    instagram.api, instagram.stream = ODD, stream
     with pytest.raises(SessionError):
         await _reason(starting)
     assert "//www.instagram.com/" in instagram.asked[-1]

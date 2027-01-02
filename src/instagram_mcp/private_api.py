@@ -21,7 +21,28 @@ import threading
 from typing import Any
 
 import instagrapi
-from instagrapi.exceptions import ChallengeRequired, LoginRequired, PrivateError
+from instagrapi.exceptions import (
+    AccountSuspended,
+    ChallengeRequired,
+    ClientError,
+    ClientThrottledError,
+    ClientUnauthorizedError,
+    FeedbackRequired,
+    LoginRequired,
+    PleaseWaitFewMinutes,
+    PrivateError,
+    RateLimitError,
+    SentryBlock,
+)
+
+# Instagram wants fewer requests. PleaseWaitFewMinutes can come with status 401.
+RATE_LIMITS = (
+    PleaseWaitFewMinutes,
+    RateLimitError,
+    ClientThrottledError,
+    FeedbackRequired,
+    SentryBlock,
+)
 
 
 class BareNotFoundError(PrivateError):  # type: ignore[misc]  # no type hints there either
@@ -31,6 +52,10 @@ class BareNotFoundError(PrivateError):  # type: ignore[misc]  # no type hints th
     is gone. So it is neither that the account is signed out nor that something doesn't
     exist (``ClientNotFoundError``), only that this one request failed.
     """
+
+
+# Only the owner can get the account in again, or so it looks; the session may go on then.
+NEEDS_OWNER = (ChallengeRequired, AccountSuspended, BareNotFoundError)
 
 
 class SessionRefusedError(Exception):
@@ -73,12 +98,18 @@ class Client(instagrapi.Client):  # type: ignore[misc]  # it has no type hints t
         """Where ``login_by_sessionid`` goes on when its first request failed.
 
         After this one it asks the website, and its answer hides the one that counts. So when
-        the app's API has said what is wrong with the session, nobody else is asked.
+        the app's API has said what is wrong, to either request, nobody else is asked.
         """
+        said_it = (LoginRequired, ClientUnauthorizedError, *NEEDS_OWNER, *RATE_LIMITS)
         answer = sys.exception()
-        if isinstance(answer, LoginRequired | ChallengeRequired | BareNotFoundError):
-            raise SessionRefusedError from answer
-        return super()._user_short_from_private_stream(user_id)
+        if not isinstance(answer, said_it):
+            try:
+                return super()._user_short_from_private_stream(user_id)
+            except ClientError as exc:
+                answer = exc.__context__  # instagrapi makes a UserNotFound of whatever it was
+                if not isinstance(answer, said_it):
+                    raise
+        raise SessionRefusedError from answer
 
     def password_encrypt(self, password: str) -> str:
         """The password as a login sends it; every kind of login does so right after this."""

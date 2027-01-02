@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 import httpx2
 from instagrapi import config as ig_config
 from instagrapi.exceptions import (
+    AccountSuspended,
     BadPassword,
     ChallengeRequired,
     ClientNotFoundError,
@@ -40,7 +41,12 @@ from instagram_mcp.models.schemas import (
     SeenPoint,
     ThreadUser,
 )
-from instagram_mcp.private_api import BareNotFoundError, Client, SessionRefusedError
+from instagram_mcp.private_api import (
+    NEEDS_OWNER,
+    BareNotFoundError,
+    Client,
+    SessionRefusedError,
+)
 from instagram_mcp.raven import ViewMode, send_disappearing
 from instagram_mcp.shares import Share, share_from_message
 from instagram_mcp.video import to_m4a
@@ -542,9 +548,10 @@ class InstagramClient:
         Raises:
             SessionOverError: If Instagram ended the session (its file is deleted), or the
                 file is broken.
-            SessionChallengedError: If Instagram asks the owner "was this you?", or may do so
-                behind a bare 404. The session goes on once that is confirmed.
-            SessionError: If only the website refused it, which says nothing about it.
+            SessionChallengedError: If Instagram asks the owner "was this you?", may do so
+                behind a bare 404, or suspended the account. The session can go on after that.
+            SessionError: If Instagram is limiting the account, or only the website refused
+                the session, which says nothing about it.
         """
         if not self.session_file.exists():
             logger.debug("No session file found at %s", self.session_file)
@@ -564,18 +571,21 @@ class InstagramClient:
             return True
         except (json.JSONDecodeError, KeyError) as e:
             raise SessionOverError(f"Invalid session file format: {e}") from e
-        except (SessionRefusedError, ClientUnauthorizedError) as e:
+        except (SessionRefusedError, ClientUnauthorizedError, AccountSuspended) as e:
             answer = e.__cause__ if isinstance(e, SessionRefusedError) else e
-            if isinstance(answer, ChallengeRequired | BareNotFoundError):
+            if isinstance(answer, NEEDS_OWNER):
                 raise SessionChallengedError(
                     "Instagram wants the session confirmed. Resolve any 'Was this you?' "
                     "prompts in the Instagram app, then run 'instagram-mcp-login' if it still "
                     "doesn't work."
                 ) from answer
-            # A 401 can be the website's, which instagrapi asks when the app's API is busy.
-            # It refuses good sessions too.
-            refused = getattr(self.client.last_response, "status_code", None) == 401
-            if not refused and not isinstance(answer, LoginRequired):
+            # The website's 401 doesn't count: instagrapi asks it when the app's API makes no
+            # sense, and it refuses good sessions too. Nor does a rate limit's.
+            refused = isinstance(answer, LoginRequired) or (
+                isinstance(answer, ClientUnauthorizedError)
+                and answer.response is self.client.last_response
+            )
+            if not refused:
                 raise SessionError("Instagram did not say whether the session is good") from answer
             logger.warning("Session ended by Instagram, deleting it")
             self.session_file.unlink(missing_ok=True)
