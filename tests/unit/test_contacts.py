@@ -119,6 +119,24 @@ class TestFirstMessage:
         refused = await _post(app, "/first_message", HELLO, headers)
         assert (refused.status_code, refused.json()["code"]) == (429, "hourly_limit")
 
+    async def test_a_refused_attempt_leaves_nothing_to_look_for(self, app: Bridge) -> None:
+        for _ in range(PER_HOUR["first_message"]):
+            app.gateway.limits.take("first_message")
+        for _ in range(4):  # the attempt and three retries
+            refused = await _post(app, "/first_message", HELLO, {"Idempotency-Key": "key-1"})
+            assert (refused.status_code, refused.json()["code"]) == (429, "hourly_limit")
+            assert int(refused.headers["Retry-After"]) > 0
+        assert app.instagram.requests == []
+
+    @pytest.mark.parametrize("headers", [{}, {"X-Sent-By": "crm"}])
+    async def test_a_message_without_a_key_counts_too(
+        self, app: Bridge, headers: dict[str, str]
+    ) -> None:
+        for _ in range(PER_HOUR["first_message"]):
+            assert (await _post(app, "/first_message", HELLO, headers)).status_code == 200
+        refused = await _post(app, "/first_message", HELLO, headers)
+        assert (refused.status_code, refused.json()["code"]) == (429, "hourly_limit")
+
     async def test_somebody_who_takes_no_requests(self, app: Bridge) -> None:
         def refuse(_item: dict[str, Any]) -> None:
             raise DirectMessageRequestsDisabled("no requests")

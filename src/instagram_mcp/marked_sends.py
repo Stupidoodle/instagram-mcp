@@ -85,6 +85,7 @@ class MarkedSends:
         find: Callable[[str], Awaitable[SentMessage | None]],
         *,
         thread_id: str | None = None,
+        allow: Callable[[], None] = lambda: None,
     ) -> SentMessage | None:
         """Send once per key.
 
@@ -93,24 +94,27 @@ class MarkedSends:
             call: Sends the message; None means Instagram didn't confirm it.
             find: Looks in the chat for a message with a token.
             thread_id: The chat it goes to, if there is one yet.
+            allow: Raises when nothing may be sent now. Asked before each attempt and before
+                it is written down, so a retry of a refused one has nothing to look for.
 
         Returns:
             The message, or None when nothing confirmed it.
         """
         key = mark.idempotency_key
         if key is None:
+            allow()
             return await self._run(self._log.begin(self._new_token(), mark), call, thread_id)
         async with self._one_at_a_time(key):
             entry = self._log.by_key(key)
-            if entry is None:
-                entry = self._log.begin(self._new_token(), mark)
-            elif entry.sent is not None:
-                return entry.sent
-            else:
+            if entry is not None:
+                if entry.sent is not None:
+                    return entry.sent
                 sent = await find(entry.token)
                 if sent is not None:
                     self._log.confirm(entry.token, sent)
                     return sent
+            allow()
+            entry = entry or self._log.begin(self._new_token(), mark)
             return await self._run(entry, call, thread_id)
 
     async def mark_event(self, event: MessageEvent) -> MessageEvent:
