@@ -27,9 +27,13 @@ def id_of(raw: Any) -> str | None:
     return str(found) if found and isinstance(found, str | int) else None
 
 
-def is_time(microseconds: Any) -> bool:
-    """Whether this is one of Instagram's times."""
-    return str(microseconds).isdecimal()
+def time_of(microseconds: Any) -> datetime | None:
+    """Instagram's time as instagrapi gives it, local and to the second; None if it is none."""
+    try:
+        text = str(microseconds)
+        return datetime.fromtimestamp(int(text) // 1_000_000) if text.isdecimal() else None
+    except ValueError, OverflowError, OSError:  # far outside the calendar
+        return None
 
 
 def read(raw: dict[str, Any], thread_id: str) -> DirectThread:
@@ -53,7 +57,7 @@ def _bare(raw: dict[str, Any], thread_id: str) -> DirectThread:
         is_group=is_group if isinstance(is_group, bool) else len(people) > 1,
         muted=raw.get("muted") is True,
         read_state=1 if raw.get("read_state") else 0,
-        last_activity_at=_time(raw.get("last_activity_at")),
+        last_activity_at=time_of(raw.get("last_activity_at")),
         last_seen_at={},
         messages=[],
     )
@@ -66,10 +70,3 @@ def _person(raw: dict[str, Any], pk: str) -> UserShort:
 
 def _text(value: Any) -> str | None:
     return value if isinstance(value, str) else None
-
-
-def _time(microseconds: Any) -> datetime | None:
-    """Instagram's time as instagrapi gives it: local, to the second."""
-    if not is_time(microseconds):
-        return None
-    return datetime.fromtimestamp(int(microseconds) // 1_000_000)

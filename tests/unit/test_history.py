@@ -133,7 +133,8 @@ class TestPages:
 
     async def test_what_is_no_message_is_left_out(self, app: Bridge) -> None:
         app.instagram.add(text="hi")
-        nonsense = [None, "x", {"item_id": "1"}, {"item_id": "2", "timestamp": "soon"}]
+        times = ["soon", "9" * 20, "9" * 30, "9" * 5000, None]  # no time, or off the calendar
+        nonsense = [None, "x", *({"item_id": "1", "timestamp": at} for at in times)]
         app.instagram.edit_page = lambda thread: thread["items"].extend(nonsense)
         assert [m["text"] for m in (await _page(app))["messages"]] == ["hi"]
 

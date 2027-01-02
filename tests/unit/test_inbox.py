@@ -62,6 +62,7 @@ async def test_a_deleted_account_has_no_handle(app: Bridge) -> None:
     "broken",
     [
         {"muted": None, "last_activity_at": "soon"},
+        {"last_activity_at": "9" * 30},
         {"admin_user_ids": None, "last_seen_at": None, "read_state": 1},
         {"users": [user(), {"username": "no.id"}, None], "is_group": None, "thread_title": None},
     ],

@@ -107,9 +107,8 @@ def _message(item: Any, thread_id: str) -> DirectMessage | None:
     """One message; None for what the app doesn't show either, or what has no id or time."""
     if not isinstance(item, dict) or item.get("hide_in_thread"):
         return None
-    if not isinstance(item.get("item_id"), str | int) or not thread_reader.is_time(
-        item.get("timestamp")
-    ):
+    at = item.get("timestamp")
+    if not isinstance(item.get("item_id"), str | int) or thread_reader.time_of(at) is None:
         return None
     data = {**item, "thread_id": thread_id}
     quoted = data.pop("replied_to_message", None)
