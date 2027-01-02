@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import replace
-from datetime import datetime
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -17,7 +17,7 @@ from instagram_mcp.bridge import Gateway, _thread_json, event_stream, event_to_d
 from instagram_mcp.client import InstagramClientError
 from instagram_mcp.event_log import EventLog
 from instagram_mcp.models.api import MessageRow
-from instagram_mcp.models.schemas import Reaction
+from instagram_mcp.models.schemas import Reaction, SeenPoint
 from instagram_mcp.mqtt.events import (
     Event,
     MessageEvent,
@@ -127,12 +127,16 @@ class TestJsonSerializers:
             is_muted=True,
             unread=False,
             last_activity_at=None,
+            started_by_me=True,
+            seen=SeenPoint(message_id="9", at=datetime(2026, 1, 2, 3, 4, tzinfo=UTC)),
         )
         data = _thread_json(thread)
         assert data["thread_id"] == "123"
         assert data["users"] == [{"user_id": "1", "username": "a", "full_name": "A"}]
         assert data["is_muted"] is True
         assert data["last_activity_at"] is None
+        assert data["started_by_me"] is True
+        assert data["seen"]["message_id"] == "9"
 
     def test_msg_json(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("TZ", "Europe/Zurich")

@@ -223,12 +223,20 @@ in the inbox.
     {"thread_id": "340282366841700000000000000000000000001", "thread_title": "Alex M",
       "users": [{"user_id": "2000", "username": "alex.m", "full_name": "Alex M"}],
       "is_group": false, "is_muted": false, "unread": false,
-      "last_activity_at": "2026-11-14T18:00:00+01:00"}],
+      "last_activity_at": "2026-11-14T18:00:00+01:00", "started_by_me": true,
+      "seen": {"message_id": "30000000000000000000000000000000001",
+        "at": "2026-11-14T18:02:00+01:00"}}],
   "cursor": null, "next_cursor": "QVFBb0..."}
 ```
 
 - `users` leaves out the account itself. Here `username` is the real handle, and empty for an
   account that was deleted.
+- `started_by_me` is whether Instagram names the account itself as the chat's `inviter`, and
+  `null` when it names nobody. Not verified: that the inviter of a one-to-one chat is whoever
+  started it. In a group it may be whoever added the account.
+- `seen` is how far the other person has read: the newest message they have seen and when. A
+  message whose id is that number or a lower one counts as seen; `seen_since` in the history
+  goes by the same rule. It is `null` in a group and when Instagram doesn't say.
 - A chat the bridge can't read in full comes with what it could read: `users` without whom it
   can't name, `is_group` by the number of people, `last_activity_at` `null`.
 - Somebody who looks for what is new since a time should not stop at the first older chat:

@@ -156,6 +156,18 @@ class TestPages:
         is_quote = isinstance(quoted, dict) and isinstance(quoted["item_id"], str)
         assert newest["quoted_message_id"] == ("1" if is_quote else None)
 
+    @pytest.mark.parametrize(("seen", "own"), [("newest", None), (None, "newest")])
+    async def test_an_odd_id_only_costs_the_read_time(
+        self, app: Bridge, seen: str | None, own: str | None
+    ) -> None:
+        item = app.instagram.add(sender=ME, text="hi")
+        at = {"timestamp": item["timestamp"], "created_at": item["timestamp"]}
+        read = {str(HER): {"item_id": seen or item["item_id"], **at}}
+        item["item_id"] = own or item["item_id"]
+        app.instagram.edit_page = lambda thread: thread.update(last_seen_at=read)
+        (message,) = (await _page(app))["messages"]
+        assert (message["text"], message["seen_since"]) == ("hi", None)
+
     async def test_what_is_no_message_is_left_out(self, app: Bridge) -> None:
         app.instagram.add(text="hi")
         times = ["soon", "9" * 20, "9" * 30, "9" * 5000, None]  # no time, or off the calendar

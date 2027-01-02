@@ -10,7 +10,7 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, PlainSeriali
 from instagram_mcp.models.schemas import Reaction
 
 if TYPE_CHECKING:
-    from instagram_mcp.models.schemas import DirectMessage, DirectThread, ThreadUser
+    from instagram_mcp.models.schemas import DirectMessage, DirectThread, SeenPoint, ThreadUser
     from instagram_mcp.send_log import SendMark
 
 
@@ -97,6 +97,18 @@ class PersonRow(BaseModel):
         return cls(user_id=user.user_id, username=user.username, full_name=user.full_name)
 
 
+class SeenRow(BaseModel):
+    """How far the other side has read a chat."""
+
+    message_id: str = Field(..., description="The newest message they have seen")
+    at: LocalTime
+
+    @classmethod
+    def of(cls, seen: SeenPoint) -> SeenRow:
+        """How far the other side has read a chat."""
+        return cls(message_id=seen.message_id, at=seen.at)
+
+
 class ThreadRow(BaseModel):
     """A chat, without its messages."""
 
@@ -107,6 +119,8 @@ class ThreadRow(BaseModel):
     is_muted: bool
     unread: bool
     last_activity_at: LocalTime | None
+    started_by_me: bool | None = Field(..., description="Null when Instagram doesn't say")
+    seen: SeenRow | None = Field(..., description="One-to-one chats only")
 
     @classmethod
     def of(cls, thread: DirectThread) -> ThreadRow:
@@ -119,6 +133,8 @@ class ThreadRow(BaseModel):
             is_muted=thread.is_muted,
             unread=thread.unread,
             last_activity_at=thread.last_activity_at,
+            started_by_me=thread.started_by_me,
+            seen=SeenRow.of(thread.seen) if thread.seen else None,
         )
 
 

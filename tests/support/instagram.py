@@ -148,7 +148,7 @@ class FakeInstagram:
         return {
             "threads": page,
             "has_older": end < len(chats),
-            "oldest_cursor": str(end),
+            "oldest_cursor": str(end) if page else None,
         }
 
     def _thread(self, thread_id: str, params: dict[str, Any]) -> dict[str, Any]:

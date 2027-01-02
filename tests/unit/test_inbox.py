@@ -10,7 +10,7 @@ from instagrapi import Client
 from instagrapi.exceptions import PleaseWaitFewMinutes
 
 from instagram_mcp import inbox
-from tests.support.instagram import START_US, THREAD, user
+from tests.support.instagram import FIRST_ID, HER, ME, START_US, THREAD, user
 
 if TYPE_CHECKING:
     from tests.support.bridge_app import Bridge
@@ -48,6 +48,8 @@ async def test_a_page_in_full_whatever_its_messages_are(app: Bridge) -> None:
         "is_group": True,
         "is_muted": False,
         "unread": False,
+        "started_by_me": None,
+        "seen": None,
     }
     assert page == {"threads": [chat], "cursor": None, "next_cursor": None}
 
@@ -79,6 +81,61 @@ async def test_a_chat_nobody_can_read_does_not_stop_the_page(
     assert chat["unread"] is ("read_state" in broken)
     assert chat["thread_title"] == ("" if "thread_title" in broken else "Alex M")
     assert (chat["last_activity_at"] is None) is ("last_activity_at" in broken)
+
+
+def _seen(message_id: object = str(FIRST_ID), at: object = str(START_US)) -> dict[str, object]:
+    return {"item_id": message_id, "timestamp": at, "created_at": str(START_US)}
+
+
+@pytest.mark.parametrize("readable", [True, False])
+@pytest.mark.parametrize(("inviter", "mine"), [(ME, True), (HER, False)])
+async def test_who_started_a_chat_and_how_far_the_other_has_read(
+    app: Bridge, caplog: pytest.LogCaptureFixture, inviter: int, mine: bool, readable: bool
+) -> None:
+    facts = {
+        "inviter": user(inviter),
+        "last_seen_at": {str(ME): _seen(str(FIRST_ID + 7)), str(HER): _seen()},
+    }
+    app.instagram.edit_chat = lambda chat: chat.update(facts | ({} if readable else {"named": []}))
+    (chat,) = (await _page(app))["threads"]
+    assert ("could not be read in full" in caplog.text) is not readable
+    assert chat["started_by_me"] is mine
+    assert chat["seen"].pop("message_id") == str(FIRST_ID)
+    assert datetime.fromisoformat(chat["seen"].pop("at")).timestamp() == START_US // 1_000_000
+    assert chat["seen"] == {}
+    assert len(app.instagram.requests) == 1
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        {"inviter": None, "last_seen_at": None},
+        {"inviter": "alex.m", "last_seen_at": [_seen()]},
+        {"inviter": {"username": "alex.m"}, "last_seen_at": {str(HER): None}},
+        {"inviter": {"pk": [ME]}, "last_seen_at": {str(HER): _seen(message_id=None)}},
+        {"inviter": user() | {"pk": "me"}, "last_seen_at": {str(HER): _seen(message_id="new")}},
+        {"inviter": [user(ME)], "last_seen_at": {str(HER): _seen(at="soon")}},
+        {"inviter": 0, "last_seen_at": {str(HER): _seen(at="9" * 30)}},
+        {"last_seen_at": {str(ME): _seen()}},  # only the account itself has read it
+        {"last_seen_at": {str(HER): _seen()}, "is_group": True},
+        {"last_seen_at": {str(HER): _seen()}, "users": [user(), user(3000)]},
+    ],
+)
+async def test_a_fact_instagram_does_not_give_is_null(app: Bridge, broken: dict[str, Any]) -> None:
+    app.instagram.edit_chat = lambda chat: chat.update(broken)
+    (chat,) = (await _page(app))["threads"]
+    assert (chat["started_by_me"], chat["seen"]) == (None, None)
+    assert chat["users"][0]["username"] == "alex.m"
+
+
+@pytest.mark.parametrize("route", ["/threads", "/pending", "/thread_search?query=alex"])
+async def test_the_other_lists_say_it_too(app: Bridge, route: str) -> None:
+    def readable(chat: dict[str, Any]) -> None:
+        chat |= {"items": [], "inviter": user(ME), "last_seen_at": {str(HER): _seen()}}
+
+    app.instagram.edit_chat, app.instagram.requested = readable, [THREAD]
+    (chat,) = (await app.http.get(route)).json()["threads"]
+    assert (chat["started_by_me"], chat["seen"]["message_id"]) == (True, str(FIRST_ID))
 
 
 async def test_what_is_no_chat_is_left_out(app: Bridge) -> None:

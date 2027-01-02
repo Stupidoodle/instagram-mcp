@@ -41,6 +41,8 @@ async def client() -> AsyncIterator[httpx2.AsyncClient]:
         is_muted=False,
         unread=False,
         last_activity_at=None,
+        started_by_me=None,
+        seen=None,
         messages=[],
     )
     gateway.client.get_pending_threads.return_value = []

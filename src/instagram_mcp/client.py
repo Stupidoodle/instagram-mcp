@@ -37,6 +37,7 @@ from instagram_mcp.models.schemas import (
     MediaType,
     MessageContent,
     Reaction,
+    SeenPoint,
     ThreadUser,
 )
 from instagram_mcp.private_api import BareNotFoundError, Client, SessionRefusedError
@@ -205,6 +206,12 @@ def _client_context(msg: IGDirectMessage) -> str | None:
     return None
 
 
+def _number(any_id: Any) -> int | None:
+    """An id as the number it is (a newer message's is higher); None for anything else."""
+    text = str(any_id)
+    return int(text) if text.isdecimal() and len(text) <= 40 else None
+
+
 def _convert_message(
     msg: IGDirectMessage,
     thread_id: str,
@@ -252,8 +259,8 @@ def _convert_message(
     # Calculate seen_since for messages sent by viewer
     seen_since: int | None = None
     is_sent = msg.is_sent_by_viewer or False
-    if is_sent and last_seen_at:
-        msg_id = int(msg.id)
+    msg_id = _number(msg.id)
+    if is_sent and last_seen_at and msg_id is not None:
         # Use local time since instagrapi timestamps are naive local time
         now = datetime.now()
 
@@ -262,8 +269,8 @@ def _convert_message(
             if viewer_id and str(uid) == str(viewer_id):
                 continue  # Skip viewer's own seen info
             if hasattr(seen_info, "item_id") and seen_info.item_id:
-                their_last_seen_id = int(seen_info.item_id)
-                if their_last_seen_id >= msg_id:
+                their_last_seen_id = _number(seen_info.item_id)
+                if their_last_seen_id is not None and their_last_seen_id >= msg_id:
                     # They've seen this message
                     seen_time = seen_info.timestamp
                     if seen_time:
@@ -290,6 +297,24 @@ def _convert_message(
     )
 
 
+def _started_by_me(thread: IGDirectThread, viewer_id: str | None) -> bool | None:
+    """Whether the account itself is the thread's inviter; None when Instagram names nobody."""
+    inviter = getattr(thread.inviter, "pk", None)
+    if not viewer_id or _number(inviter) is None:
+        return None
+    return str(inviter) == viewer_id
+
+
+def _seen_by_other(thread: IGDirectThread) -> SeenPoint | None:
+    """How far the other side of a one-to-one thread has read, when Instagram says so."""
+    if thread.is_group or len(thread.users or []) != 1:
+        return None
+    seen = (thread.last_seen_at or {}).get(str(thread.users[0].pk))
+    if seen is None or _number(seen.item_id) is None:
+        return None
+    return SeenPoint(message_id=str(seen.item_id), at=seen.timestamp)
+
+
 def _convert_thread(
     thread: IGDirectThread,
     include_messages: bool = False,
@@ -300,7 +325,7 @@ def _convert_thread(
     Args:
         thread: Instagrapi DirectThread object.
         include_messages: Whether to include messages in the conversion.
-        viewer_id: ID of the authenticated user (for seen calculation).
+        viewer_id: ID of the authenticated user (for who started it, and who has seen what).
 
     Returns:
         DirectThread: Converted thread model.
@@ -328,6 +353,8 @@ def _convert_thread(
         is_group=thread.is_group or False,
         is_muted=thread.muted or False,
         unread=bool(thread.read_state != 0) if hasattr(thread, "read_state") else False,
+        started_by_me=_started_by_me(thread, viewer_id),
+        seen=_seen_by_other(thread),
         message_count=len(thread.messages) if thread.messages else 0,
         messages=messages,
     )
@@ -654,6 +681,11 @@ class InstagramClient:
                 raise PasswordRefusedError("The login with the password failed") from e
             raise
 
+    @property
+    def _viewer_id(self) -> str | None:
+        """The account's own id, once somebody is logged in."""
+        return str(self.client.user_id) if self.client.user_id else None
+
     # Thread operations
     def get_threads(self, amount: int = 20) -> list[DirectThread]:
         """Get direct message threads from inbox.
@@ -665,7 +697,7 @@ class InstagramClient:
             list[DirectThread]: List of thread models.
         """
         threads = self.client.direct_threads(amount=amount)
-        return [_convert_thread(t) for t in threads]
+        return [_convert_thread(t, viewer_id=self._viewer_id) for t in threads]
 
     def get_thread(self, thread_id: str, amount: int = 20) -> DirectThread:
         """Get a specific thread with messages.
@@ -680,8 +712,7 @@ class InstagramClient:
         thread = self._retry_on_rate_limit(
             self.client.direct_thread, thread_id=int(thread_id), amount=amount
         )
-        viewer_id = str(self.client.user_id) if self.client.user_id else None
-        return _convert_thread(thread, include_messages=True, viewer_id=viewer_id)
+        return _convert_thread(thread, include_messages=True, viewer_id=self._viewer_id)
 
     def get_pending_threads(self) -> list[DirectThread]:
         """Get pending message request threads.
@@ -690,7 +721,7 @@ class InstagramClient:
             list[DirectThread]: List of pending thread models.
         """
         threads = self.client.direct_pending_inbox()
-        return [_convert_thread(t) for t in threads]
+        return [_convert_thread(t, viewer_id=self._viewer_id) for t in threads]
 
     def search_threads(self, query: str) -> list[DirectThread]:
         """Search threads by username or title.
@@ -709,12 +740,12 @@ class InstagramClient:
         for t in all_threads:
             # Check thread title
             if t.thread_title and query_lower in t.thread_title.lower():
-                matching.append(_convert_thread(t))
+                matching.append(_convert_thread(t, viewer_id=self._viewer_id))
                 continue
             # Check usernames
             for user in t.users or []:
                 if query_lower in (user.username or "").lower():
-                    matching.append(_convert_thread(t))
+                    matching.append(_convert_thread(t, viewer_id=self._viewer_id))
                     break
         return matching
 
@@ -908,11 +939,10 @@ class InstagramClient:
         users = [_convert_user(user) for user in thread.users] if thread.users else []
         users_by_id = {u.user_id: u for u in users}
         last_seen_at = getattr(thread, "last_seen_at", None)
-        viewer_id = str(self.client.user_id) if self.client.user_id else None
 
         messages = thread.messages or []
         return [
-            _convert_message(msg, thread_id, users_by_id, last_seen_at, viewer_id)
+            _convert_message(msg, thread_id, users_by_id, last_seen_at, self._viewer_id)
             for msg in messages
         ]
 
@@ -930,8 +960,7 @@ class InstagramClient:
             HistoryPage: The thread with the page's messages, and where the next one starts.
         """
         page = history.page(self.client.private_request, thread_id, cursor)
-        viewer_id = str(self.client.user_id) if self.client.user_id else None
-        thread = _convert_thread(page.thread, include_messages=True, viewer_id=viewer_id)
+        thread = _convert_thread(page.thread, include_messages=True, viewer_id=self._viewer_id)
         return HistoryPage(thread=thread, next_cursor=page.next_cursor)
 
     def get_inbox(self, cursor: str | None = None, *, pending: bool = False) -> InboxPage:
@@ -945,7 +974,7 @@ class InstagramClient:
             InboxPage: The threads without messages, and where the next page starts.
         """
         page = inbox.page(self.client, cursor, pending=pending)
-        threads = [_convert_thread(thread) for thread in page.threads]
+        threads = [_convert_thread(thread, viewer_id=self._viewer_id) for thread in page.threads]
         return InboxPage(threads=threads, next_cursor=page.next_cursor)
 
     def get_seq_id(self) -> int:

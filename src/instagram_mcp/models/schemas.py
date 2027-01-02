@@ -112,6 +112,18 @@ class DirectMessage(BaseModel):
     )
 
 
+class SeenPoint(BaseModel):
+    """How far somebody has read a thread.
+
+    Attributes:
+        message_id: The newest message they have seen.
+        at: When they saw it.
+    """
+
+    message_id: str = Field(..., description="The newest message they have seen")
+    at: datetime = Field(..., description="When they saw it")
+
+
 class DirectThread(BaseModel):
     """Represents a direct message thread (conversation).
 
@@ -123,6 +135,8 @@ class DirectThread(BaseModel):
         is_group: Whether this is a group thread.
         is_muted: Whether notifications are muted.
         unread: Whether there are unread messages.
+        started_by_me: Whether Instagram names the account itself as the inviter.
+        seen: How far the other side of a one-to-one thread has read.
         message_count: Number of messages in thread.
         messages: List of messages (when fetched with messages).
     """
@@ -134,6 +148,8 @@ class DirectThread(BaseModel):
     is_group: bool = Field(default=False, description="Whether this is a group thread")
     is_muted: bool = Field(default=False, description="Whether thread is muted")
     unread: bool = Field(default=False, description="Whether there are unread messages")
+    started_by_me: bool | None = Field(default=None, description="Whether the inviter is me")
+    seen: SeenPoint | None = Field(default=None, description="How far the other side has read")
     message_count: int = Field(default=0, description="Number of messages")
     messages: list[DirectMessage] = Field(default_factory=list, description="Messages in thread")
 
