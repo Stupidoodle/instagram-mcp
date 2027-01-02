@@ -98,6 +98,7 @@ from instagram_mcp.mqtt.events import (
     UnsendEvent,
 )
 from instagram_mcp.mqtt.manager import MQTTManager
+from instagram_mcp.private_api import NEEDS_OWNER
 from instagram_mcp.seen_log import SeenLog
 from instagram_mcp.send_log import SendLog, SentMessage
 from instagram_mcp.telemetry import (
@@ -242,6 +243,7 @@ class Gateway:
         or send its owner another code.
         """
         self._loop = asyncio.get_running_loop()
+        self.self_user_id = ""
         instruments.sources.bridge_connected = self.mqtt_connected
         instruments.sources.bridge_sse_clients = self.sse_clients
         instruments.sources.bridge_queues = self.queue_depths
@@ -250,11 +252,14 @@ class Gateway:
                 username=self.settings.instagram_username,
                 password=self.settings.instagram_password.get_secret_value(),
             )
-        except (PasswordRefusedError, SessionChallengedError) as exc:
+            iris = self.client.get_iris_info()
+        except (PasswordRefusedError, SessionChallengedError, *NEEDS_OWNER) as exc:
+            self.self_user_id = ""
+            cause = exc if isinstance(exc, NEEDS_OWNER) else (exc.__cause__ or exc)
             logger.error(
                 "Instagram is signed out; confirm the login in the app or run "
                 "instagram-mcp-login, then restart the bridge",
-                extra={"error_type": type(exc.__cause__).__name__},
+                extra={"error_type": type(cause).__name__},
             )
             return
         self.self_user_id = str(self.client.client.user_id or "")
@@ -268,7 +273,6 @@ class Gateway:
         )
         self._sweeper = self._loop.create_task(self._sweep_ephemeral())
         self.seen_log = SeenLog(self.settings.instagram_seen_db)
-        iris = self.client.get_iris_info()
         self.mqtt = MQTTManager()
         self.mqtt.set_listener(self._on_event)
         try:
@@ -1263,8 +1267,8 @@ def build_app() -> Starlette:
     async def lifespan(_app: Starlette) -> AsyncIterator[None]:
         global gateway  # noqa: PLW0603
         gateway = Gateway()
-        gateway.start()
         try:
+            gateway.start()
             yield
         finally:
             gateway.stop()

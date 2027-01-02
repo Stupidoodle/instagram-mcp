@@ -90,6 +90,7 @@ class _Instagram(BaseAdapter):
         self.api: Answer | None = ALEX  # None: no connection
         self.website, self.password = UNAUTHORIZED, WRONG_PASSWORD
         self.stream: list[Answer | None] = []  # for the app's second request, when it differs
+        self.inbox: list[Answer | None] = []  # for the inbox request after login, when it differs
         self.asked: list[str] = []
         self.logins: list[requests.PreparedRequest] = []  # the ones with the password
 
@@ -100,6 +101,8 @@ class _Instagram(BaseAdapter):
         answer = self.website if "//www." in url else self.api
         if self.stream and "/info_stream/" in url:
             (answer,) = self.stream
+        if self.inbox and "/direct_v2/inbox/" in url:
+            (answer,) = self.inbox
         if "send_login_request" in url:
             self.logins.append(request)
             answer = self.password
@@ -179,6 +182,7 @@ def starting(tmp_path: Path, public_key: str, monkeypatch: pytest.MonkeyPatch) -
         instagram_username="alex.m",
         instagram_password="secret",
         instagram_session_file=tmp_path / "session",
+        instagram_seen_db=tmp_path / "seen.db",
         instagram_state_db=tmp_path / "bridge.db",
         instagram_media_dir=tmp_path / "media",
         instagram_ephemeral_dir=tmp_path / "temporary",
@@ -378,6 +382,63 @@ async def test_the_website_has_no_say_in_it(
     assert "//www.instagram.com/" in instagram.asked[-1]
     assert instagram.logins == []
     assert _read(session) == before
+
+
+async def _assert_signed_out(starting: Starlette, tmp_path: Path) -> None:
+    g = bridge.running()
+    assert g.self_user_id == ""
+    assert g._sweeper is None
+    assert g.seen_log is None
+    assert not (tmp_path / "seen.db").exists()
+    transport = httpx2.ASGITransport(app=starting)
+    async with httpx2.AsyncClient(transport=transport, base_url="http://bridge") as http:
+        assert (await http.get("/health")).status_code == 200
+        ready = await http.get("/ready")
+        assert (ready.status_code, ready.json()["reason"]) == (503, "not_logged_in")
+        refused = await http.post("/resolve", json={"username": "alex.m"})
+        assert (refused.status_code, refused.json()["code"]) == (503, "signed_out")
+
+
+@pytest.mark.parametrize("answer", [CHALLENGE, SUSPENDED, BARE_404])
+async def test_an_inbox_challenge_at_startup_waits_for_its_owner(
+    starting: Starlette,
+    session: Path,
+    instagram: _Instagram,
+    tmp_path: Path,
+    answer: Answer,
+) -> None:
+    """Session loaded, then get_iris_info() hits NEEDS_OWNER: signed out, nothing leaked."""
+    before = _read(session)
+    instagram.api, instagram.inbox = ALEX, [answer]
+    async with starting.router.lifespan_context(starting):
+        await _assert_signed_out(starting, tmp_path)
+    assert (len(instagram.asked), len(instagram.logins)) == (2, 0)
+    assert _read(session) == before
+
+
+@pytest.mark.parametrize("answer", [CHALLENGE, SUSPENDED, BARE_404])
+async def test_a_login_prepare_challenge_waits_for_its_owner(
+    starting: Starlette,
+    instagram: _Instagram,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    answer: Answer,
+) -> None:
+    """NEEDS_OWNER before password_sent still stays signed out instead of restart-looping."""
+    session_path = tmp_path / "session"
+    before = _read(session_path)
+
+    def prepare(client: instagrapi.Client, **_kwargs: Any) -> bool:
+        client.private_request("bloks/apps/com.bloks.www.caa.login.process_client_data/")
+        return True
+
+    monkeypatch.setattr(instagrapi.Client, "bloks_caa_login_prepare", prepare)
+    instagram.api = answer
+    async with starting.router.lifespan_context(starting):
+        assert not bridge.running().client.client.password_sent
+        await _assert_signed_out(starting, tmp_path)
+    assert (len(instagram.asked), len(instagram.logins)) == (1, 0)
+    assert _read(session_path) == before
 
 
 def test_the_login_in_a_terminal_asks_for_the_code(

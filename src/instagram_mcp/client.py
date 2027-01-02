@@ -693,7 +693,7 @@ class InstagramClient:
             password: Instagram password.
 
         Raises:
-            SessionChallengedError: If the owner has to confirm the session first.
+            SessionChallengedError: If the owner has to confirm the session or account first.
             SessionError: If nobody knows whether the session is good.
             PasswordRefusedError: If the login failed after the password was sent.
             AuthenticationError: If it failed before that.
@@ -710,6 +710,9 @@ class InstagramClient:
         except Exception as e:
             if self.client.password_sent:
                 raise PasswordRefusedError("The login with the password failed") from e
+            owner = e if isinstance(e, NEEDS_OWNER) else e.__cause__
+            if isinstance(owner, NEEDS_OWNER):
+                raise SessionChallengedError(_owner_message(owner)) from owner
             raise
 
     @property
