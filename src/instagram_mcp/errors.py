@@ -34,7 +34,7 @@ from PIL import UnidentifiedImageError
 from starlette.responses import JSONResponse
 
 from instagram_mcp.client import DownloadError, MessageNotFoundError, NoMediaError
-from instagram_mcp.private_api import RATE_LIMITS
+from instagram_mcp.private_api import RATE_LIMIT_STATUSES, RATE_LIMITS
 from instagram_mcp.video import FFmpegError
 
 if TYPE_CHECKING:
@@ -68,7 +68,6 @@ NO_ANSWER = Failure(502, "no_answer", "Instagram gave no answer; a send may have
 REFUSED = Failure(502, "refused", "Instagram refused it")
 SIGNED_OUT = Failure(503, "signed_out", "Instagram wants this account to sign in again")
 _LIMITED = Failure(429, "limited", "Instagram is limiting this account")
-_RATE_LIMIT_STATUSES = frozenset({429, 467})  # 467 is Instagram's own
 # The request may have arrived, but its answer didn't, or made no sense.
 _CUT_OFF = (
     ClientConnectionError,
@@ -113,7 +112,7 @@ def failure_of(exc: Exception) -> Failure:
     if not isinstance(exc, ClientError) or isinstance(exc, _CUT_OFF):
         return NO_ANSWER
     status = exc.code if isinstance(exc.code, int) else 0
-    if status in _RATE_LIMIT_STATUSES:
+    if status in RATE_LIMIT_STATUSES:
         return _LIMITED
     return NO_ANSWER if status >= 500 else REFUSED
 

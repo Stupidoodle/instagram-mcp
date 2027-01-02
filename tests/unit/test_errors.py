@@ -9,6 +9,7 @@ from unittest.mock import MagicMock
 import httpx2
 import pytest
 from instagrapi.exceptions import (
+    AccountSuspended,
     CaptchaChallengeRequired,
     ChallengeRequired,
     ClientConnectionError,
@@ -17,6 +18,7 @@ from instagrapi.exceptions import (
     DirectMessageRequestsDisabled,
     FeedbackRequired,
     LoginRequired,
+    PleaseWaitFewMinutes,
     UnknownError,
     UserNotFound,
 )
@@ -38,7 +40,9 @@ def _http(status: int) -> SimpleNamespace:
     ("exc", "code"),
     [
         (FeedbackRequired("feedback_required"), "limited"),
+        (PleaseWaitFewMinutes("x", response=_http(401)), "limited"),
         (ClientError("x", response=_http(467)), "limited"),
+        (AccountSuspended("x"), "signed_out"),
         (ChallengeRequired("x"), "signed_out"),
         (LoginRequired("x"), "signed_out"),
         (CaptchaChallengeRequired(), "signed_out"),

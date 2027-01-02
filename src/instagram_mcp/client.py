@@ -43,7 +43,6 @@ from instagram_mcp.models.schemas import (
 )
 from instagram_mcp.private_api import (
     NEEDS_OWNER,
-    BareNotFoundError,
     Client,
     SessionRefusedError,
 )
@@ -104,6 +103,20 @@ class NoMediaError(InstagramClientError):
 
 class DownloadError(InstagramClientError):
     """Raised when Instagram's file server doesn't hand over a file."""
+
+
+def _owner_message(answer: BaseException) -> str:
+    """Wording for a session or login that waits on the account's owner."""
+    if isinstance(answer, AccountSuspended):
+        return (
+            "Instagram suspended this account. Open the Instagram app to review the "
+            "suspension, then run 'instagram-mcp-login' if it still doesn't work."
+        )
+    return (
+        "Instagram wants the session confirmed. Resolve any 'Was this you?' "
+        "prompts in the Instagram app, then run 'instagram-mcp-login' if it still "
+        "doesn't work."
+    )
 
 
 def _convert_user(user: IGUser) -> ThreadUser:
@@ -574,15 +587,12 @@ class InstagramClient:
         except (SessionRefusedError, ClientUnauthorizedError, AccountSuspended) as e:
             answer = e.__cause__ if isinstance(e, SessionRefusedError) else e
             if isinstance(answer, NEEDS_OWNER):
-                raise SessionChallengedError(
-                    "Instagram wants the session confirmed. Resolve any 'Was this you?' "
-                    "prompts in the Instagram app, then run 'instagram-mcp-login' if it still "
-                    "doesn't work."
-                ) from answer
+                raise SessionChallengedError(_owner_message(answer)) from answer
             # The website's 401 doesn't count: instagrapi asks it when the app's API makes no
             # sense, and it refuses good sessions too. Nor does a rate limit's.
             refused = isinstance(answer, LoginRequired) or (
                 isinstance(answer, ClientUnauthorizedError)
+                and answer.response is not None
                 and answer.response is self.client.last_response
             )
             if not refused:
@@ -638,17 +648,23 @@ class InstagramClient:
                     self.client.login(username, password, verification_code=code)
                     self._logged_in = True
                     self.save_session()
-                except (ChallengeRequired, BareNotFoundError) as ce:
+                except NEEDS_OWNER as ce:
                     # Auth succeeded but login_flow() got challenged (e.g. get_reels_tray_feed).
-                    # Try saving the session anyway — the auth token may still be valid.
+                    # Try saving the session anyway; the auth token may still be valid.
                     try:
                         self.save_session()
                         logger.warning(
-                            "Challenge during login_flow() after 2FA — session saved, "
-                            "but may need app confirmation"
+                            "Owner action needed during login_flow() after 2FA; session saved",
+                            extra={"error_type": type(ce).__name__},
                         )
                     except SessionError:
                         pass
+                    if isinstance(ce, AccountSuspended):
+                        raise AuthenticationError(
+                            "Login succeeded, but Instagram suspended this account. "
+                            "Open the Instagram app to review the suspension, then try again. "
+                            "Session was saved and may work once restored."
+                        ) from ce
                     raise AuthenticationError(
                         "Login succeeded but Instagram challenged a post-login request. "
                         "Check your Instagram app for 'Was this you?' prompts, approve it, "
@@ -658,7 +674,12 @@ class InstagramClient:
                 raise AuthenticationError(
                     "2FA required. Run 'instagram-mcp-login' to authenticate interactively."
                 ) from e
-        except (ChallengeRequired, BareNotFoundError) as e:
+        except NEEDS_OWNER as e:
+            if isinstance(e, AccountSuspended):
+                raise AuthenticationError(
+                    f"Account suspended: {e}. Open the Instagram app to review the "
+                    "suspension before trying again."
+                ) from e
             raise AuthenticationError(
                 f"Challenge required: {e}. Check your Instagram app for 'Was this you?' "
                 "prompts, approve it, wait a minute, then try again."

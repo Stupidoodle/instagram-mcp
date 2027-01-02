@@ -43,6 +43,7 @@ RATE_LIMITS = (
     FeedbackRequired,
     SentryBlock,
 )
+RATE_LIMIT_STATUSES = frozenset({429, 467})  # 467 is Instagram's own
 
 
 class BareNotFoundError(PrivateError):  # type: ignore[misc]  # no type hints there either
@@ -101,13 +102,20 @@ class Client(instagrapi.Client):  # type: ignore[misc]  # it has no type hints t
         the app's API has said what is wrong, to either request, nobody else is asked.
         """
         said_it = (LoginRequired, ClientUnauthorizedError, *NEEDS_OWNER, *RATE_LIMITS)
+
+        def is_decisive(error: BaseException | None) -> bool:
+            code = getattr(error, "code", None)
+            return isinstance(error, said_it) or (
+                isinstance(code, int) and code in RATE_LIMIT_STATUSES
+            )
+
         answer = sys.exception()
-        if not isinstance(answer, said_it):
+        if not is_decisive(answer):
             try:
                 return super()._user_short_from_private_stream(user_id)
             except ClientError as exc:
                 answer = exc.__context__  # instagrapi makes a UserNotFound of whatever it was
-                if not isinstance(answer, said_it):
+                if not is_decisive(answer):
                     raise
         raise SessionRefusedError from answer
 

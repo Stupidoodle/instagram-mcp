@@ -8,7 +8,13 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from instagrapi import config as ig_config
-from instagrapi.exceptions import BadPassword, ChallengeRequired, TwoFactorRequired
+from instagrapi.exceptions import (
+    AccountSuspended,
+    BadPassword,
+    ChallengeRequired,
+    ClientUnauthorizedError,
+    TwoFactorRequired,
+)
 
 from instagram_mcp import history
 from instagram_mcp.client import (
@@ -16,7 +22,9 @@ from instagram_mcp.client import (
     DownloadError,
     InstagramClient,
     InstagramClientError,
+    SessionChallengedError,
     SessionError,
+    SessionOverError,
     _convert_message,
     _convert_thread,
     _convert_user,
@@ -302,6 +310,41 @@ class TestInstagramClient:
         with pytest.raises(SessionError, match="Invalid session file format"):
             client.load_session()
 
+    def test_load_session_keeps_file_when_unauthorized_has_no_response(
+        self, tmp_path: Path
+    ) -> None:
+        session_file = tmp_path / "session"
+        session_file.write_text(json.dumps({"authorization_data": {"sessionid": "test_session"}}))
+        client = InstagramClient(session_file=session_file)
+        assert client.client.last_response is None
+
+        with (
+            patch.object(
+                client.client, "login_by_sessionid", side_effect=ClientUnauthorizedError()
+            ),
+            pytest.raises(SessionError) as exc_info,
+        ):
+            client.load_session()
+
+        assert not isinstance(exc_info.value, SessionOverError)
+        assert session_file.exists()
+
+    def test_load_session_suspended_uses_suspension_wording(self, tmp_path: Path) -> None:
+        session_file = tmp_path / "session"
+        session_file.write_text(json.dumps({"authorization_data": {"sessionid": "test_session"}}))
+        client = InstagramClient(session_file=session_file)
+
+        with (
+            patch.object(client.client, "login_by_sessionid", side_effect=AccountSuspended()),
+            pytest.raises(SessionChallengedError) as exc_info,
+        ):
+            client.load_session()
+
+        message = str(exc_info.value)
+        assert "suspended" in message.lower()
+        assert "Was this you?" not in message
+        assert session_file.exists()
+
     def test_save_session(self, tmp_path: Path, mock_instagrapi_client: MagicMock) -> None:
         session_file = tmp_path / "session"
 
@@ -358,7 +401,10 @@ class TestInstagramClient:
         # Second login call should have verification_code
         assert mock_instagrapi_client.login.call_count == 2
 
-    @pytest.mark.parametrize("error", [ChallengeRequired(), BareNotFoundError("404 Not Found")])
+    @pytest.mark.parametrize(
+        "error",
+        [ChallengeRequired(), AccountSuspended(), BareNotFoundError("404 Not Found")],
+    )
     def test_login_2fa_keeps_the_session_when_the_feed_fails(
         self, tmp_path: Path, mock_instagrapi_client: MagicMock, error: Exception
     ) -> None:
@@ -380,6 +426,17 @@ class TestInstagramClient:
             client = InstagramClient(session_file=tmp_path / "session")
 
         with pytest.raises(AuthenticationError, match="Challenge required"):
+            client.login("test_user", "test_pass")
+
+    def test_login_account_suspended(
+        self, tmp_path: Path, mock_instagrapi_client: MagicMock
+    ) -> None:
+        mock_instagrapi_client.login.side_effect = AccountSuspended("suspended")
+
+        with patch("instagram_mcp.client.Client", return_value=mock_instagrapi_client):
+            client = InstagramClient(session_file=tmp_path / "session")
+
+        with pytest.raises(AuthenticationError, match="Account suspended"):
             client.login("test_user", "test_pass")
 
     def test_login_or_load_session_loads(

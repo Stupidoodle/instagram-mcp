@@ -66,6 +66,7 @@ PLEASE_WAIT: Answer = (
     json.dumps({"message": "Please wait a few minutes before you try again.", "status": "fail"}),
 )
 TOO_MANY: Answer = (429, "{}")
+LIMITED_467: Answer = (467, "{}")
 ODD: Answer = (400, json.dumps({"message": "Something went wrong", "status": "fail"}))
 WRONG_PASSWORD: Answer = (400, json.dumps({"error_type": "bad_password", "status": "fail"}))
 # A login that goes on with a code. One text for all its steps, each of which looks for its own.
@@ -195,7 +196,8 @@ def starting(tmp_path: Path, public_key: str, monkeypatch: pytest.MonkeyPatch) -
 
 
 @pytest.mark.parametrize(
-    "answer", [CHALLENGE, WRONG_PASSWORD, WANTS_A_CODE, BARE_404, (200, "{}"), (500, "")]
+    "answer",
+    [CHALLENGE, SUSPENDED, WRONG_PASSWORD, WANTS_A_CODE, BARE_404, (200, "{}"), (500, "")],
 )
 async def test_a_refused_password_is_not_tried_again(
     starting: Starlette, instagram: _Instagram, answer: Answer
@@ -316,7 +318,15 @@ async def test_no_answer_says_nothing_about_the_session(
 
 @pytest.mark.parametrize("website", [UNAUTHORIZED, ALEX])
 @pytest.mark.parametrize(
-    "answers", [[PLEASE_WAIT], [SLOW_DOWN], [TOO_MANY], [ODD, PLEASE_WAIT], [ODD, TOO_MANY]]
+    "answers",
+    [
+        [PLEASE_WAIT],
+        [SLOW_DOWN],
+        [TOO_MANY],
+        [ODD, PLEASE_WAIT],
+        [ODD, TOO_MANY],
+        [ODD, LIMITED_467],
+    ],
 )
 async def test_a_rate_limit_ends_the_start_at_once(
     starting: Starlette,
