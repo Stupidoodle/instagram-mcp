@@ -19,7 +19,7 @@ from instagrapi.exceptions import ClientConnectionError, ClientError
 from requests.adapters import BaseAdapter
 
 from instagram_mcp import bridge
-from instagram_mcp.client import InstagramClient, SessionError
+from instagram_mcp.client import InstagramClient, SessionError, interactive_login
 from instagram_mcp.config import Settings
 from tests.support.instagram import HER, ME, THREAD, user
 
@@ -52,6 +52,16 @@ UNAUTHORIZED: Answer = (401, "{}")
 LOGIN_REQUIRED: Answer = (403, json.dumps({"message": "login_required", "status": "fail"}))
 SLOW_DOWN: Answer = (400, json.dumps({"error_type": "rate_limit_error", "status": "fail"}))
 WRONG_PASSWORD: Answer = (400, json.dumps({"error_type": "bad_password", "status": "fail"}))
+# A login that goes on with a code. One text for all its steps, each of which looks for its own.
+_STEPS = ("entrypoint_async", "code_entry", "code_entry_async")
+_GOES_ON = " ".join(
+    f'("com.bloks.www.ap.two_step_verification.{step}" (f4i (dkc "context_data") (dkc "abc")))'
+    for step in _STEPS
+)
+WANTS_A_CODE: Answer = (
+    200,
+    json.dumps({"layout": {"bloks_payload": {"action": _GOES_ON}}, "status": "ok"}),
+)
 ALEX: Answer = (200, json.dumps({"user": user(HER), "status": "ok"}))
 
 
@@ -166,7 +176,9 @@ def starting(tmp_path: Path, public_key: str, monkeypatch: pytest.MonkeyPatch) -
     return bridge.build_app()
 
 
-@pytest.mark.parametrize("answer", [CHALLENGE, WRONG_PASSWORD, BARE_404, (200, "{}"), (500, "")])
+@pytest.mark.parametrize(
+    "answer", [CHALLENGE, WRONG_PASSWORD, WANTS_A_CODE, BARE_404, (200, "{}"), (500, "")]
+)
 async def test_a_refused_password_is_not_tried_again(
     starting: Starlette, instagram: _Instagram, answer: Answer
 ) -> None:
@@ -296,3 +308,17 @@ async def test_the_website_has_no_say_in_it(
     assert "//www.instagram.com/" in instagram.asked[-1]
     assert instagram.logins == []
     assert _read(session) == before
+
+
+def test_the_login_in_a_terminal_asks_for_the_code(
+    starting: Starlette, instagram: _Instagram, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The one place that goes on to the steps that make Instagram send one."""
+    monkeypatch.setattr("instagram_mcp.config.get_settings", bridge.get_settings)
+    monkeypatch.setattr("instagram_mcp.config.setup_logging", lambda _level: None)
+    monkeypatch.setattr("builtins.input", lambda: "123456")
+    instagram.api = instagram.password = WANTS_A_CODE
+    with pytest.raises(ClientError, match="did not return a session"):  # the fake never lets go
+        interactive_login()
+    steps = [url.rstrip("/").rpartition(".")[2] for url in instagram.asked]
+    assert steps == ["send_login_request", *_STEPS]

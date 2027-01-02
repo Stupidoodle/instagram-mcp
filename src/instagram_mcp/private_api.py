@@ -86,6 +86,20 @@ class Client(instagrapi.Client):  # type: ignore[misc]  # it has no type hints t
         self.password_sent = True
         return encrypted
 
+    def bloks_caa_resolve_two_step_verification(
+        self, send_result: dict[str, Any], verification_code: str = "", domain: str | None = None
+    ) -> Any:
+        """The steps of a login that wants a code; ``with_challenge_flow`` counts here too.
+
+        instagrapi takes the first two, which can make Instagram send one, before it asks
+        whether anybody can type it.
+        """
+        if not self.with_challenge_flow and not verification_code:
+            raise ChallengeRequired("Instagram wants a code to log in")
+        return super().bloks_caa_resolve_two_step_verification(
+            send_result, verification_code, domain
+        )
+
     def _send_private_request(self, *args: Any, **kwargs: Any) -> Any:
         with self._session_in_use:
             try:
